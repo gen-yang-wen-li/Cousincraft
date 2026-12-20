@@ -370,13 +370,42 @@ const Renderer = {
     const bullets = game.bullets;
     if (!bullets || !bullets.length) return;
     const TILE = CONFIG.TILE;
-    ctx.fillStyle = '#ffe08a';
-    const r = Math.max(2, TILE * 0.12);
+    ctx.lineCap = 'round';
     for (const b of bullets) {
-      const x = b.x * TILE - ox;
-      const y = b.y * TILE - oy;
-      ctx.fillRect(x - r / 2, y - r / 2, r, r);
+      // Defensive: one weird snapshot (NaN/-undefined) must never crash
+      // the renderer or draw garbage across the screen.
+      if (!b || !isFinite(b.x) || !isFinite(b.y) ||
+          !isFinite(b.vx) || !isFinite(b.vy) || !isFinite(b.life)) continue;
+
+      // Head of the tracer + tail dragged BEHIND the direction of flight
+      // (~0.06s of travel ≈ 1.5 tiles) so fast bullets look like streaks.
+      const hx = b.x * TILE - ox;
+      const hy = b.y * TILE - oy;
+      const tx = (b.x - b.vx * 0.06) * TILE - ox;
+      const ty = (b.y - b.vy * 0.06) * TILE - oy;
+
+      // viewport cull: skip only when BOTH ends are off-screen
+      if ((hx < 0 && tx < 0) || (hx > this.viewW && tx > this.viewW) ||
+          (hy < 0 && ty < 0) || (hy > this.viewH && ty > this.viewH)) continue;
+
+      // Fade out as life runs down (last second of flight).
+      const alpha = Math.max(0, Math.min(1, b.life));
+
+      // Two passes: a soft warm glow, then the hot yellow core.
+      ctx.strokeStyle = 'rgba(255,170,60,' + (alpha * 0.5).toFixed(2) + ')';
+      ctx.lineWidth = Math.max(4, TILE * 0.22);
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(hx, hy);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,224,138,' + alpha.toFixed(2) + ')';
+      ctx.lineWidth = Math.max(1.5, TILE * 0.08);
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(hx, hy);
+      ctx.stroke();
     }
+    ctx.lineCap = 'butt';
   },
 
   _drawMobs(ctx, game, ox, oy) {
