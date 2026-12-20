@@ -303,6 +303,25 @@ syncDropsFromHost([], ["old"]);
 check("gone list removes culled drops from clients",
       !Game.drops.some((d) => d.id === "old"));
 
+// --- regression: GHOST MOBS — clients must DELETE dead mobs ---
+// (the old bug: {t:'mobs'} had no gone list and syncEntities only ever
+//  added/updated, so a mob killed on the host lingered forever on clients)
+Game.net = { isHost: true, sent: [],
+             broadcast(m) { this.sent.push(m); },
+             conns: new Map([["ally", {}]]) };
+Game.goneMobIds = ["m60"];
+broadcastMobs();
+const mobsMsg = Game.net.sent.find((m) => m.t === "mobs");
+check("host broadcast carries gone mob ids (send-and-clear)",
+      !!mobsMsg && mobsMsg.gone.includes("m60") && Game.goneMobIds.length === 0);
+syncMobsFromHost([{ id: "m61", type: "zombie", x: p.x + 2, y: p.y,
+                   dir: 1, hp: 40, maxHp: 40, hurt: 0 }], []);
+check("client follows living mobs", Game.mobs.some((m) => m.id === "m61"));
+syncMobsFromHost([], ["m61"]);
+check("client deletes dead mobs (no ghosts)", !Game.mobs.some((m) => m.id === "m61"));
+Game.net = null;
+Game.mobs = [];
+
 // --- generic entity sync (mobs.js) — the rules live in ONE place now ---
 check("entity ids are prefixed strings", typeof makeEntityId("h") === "string" &&
       makeEntityId("h") !== makeEntityId("j"));

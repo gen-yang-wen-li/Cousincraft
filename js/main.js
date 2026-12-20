@@ -35,6 +35,7 @@ const Game = {
   drops: [],              // item entities on the ground (see mobs.js)
   pickedDrops: {},        // ids of drops WE picked up (so host sync can't resurrect them)
   goneDropIds: [],        // host only: ids culled since the last broadcast
+  goneMobIds: [],         // host only: mobs that died / wandered off
   hurtCooldown: 0,        // seconds until a slime can hurt you again
   attackCooldown: 0,      // seconds until you can swing again
   remoteHurtAt: {},       // playerId → last second we sent them 'hurt'
@@ -100,6 +101,7 @@ function makeWorldAndPlayer(seed, name) {
   Game.drops = [];
   Game.pickedDrops = {};
   Game.goneDropIds = [];
+  Game.goneMobIds = [];
   Game.hurtCooldown = 0;
   Game.attackCooldown = 0;
   Game.remoteHurtAt = {};
@@ -244,6 +246,7 @@ function loadWorld(data, hostRoom) {
   Game.drops = [];
   Game.pickedDrops = {};
   Game.goneDropIds = [];
+  Game.goneMobIds = [];
   Game.deathTimer = 0;
   Game.hurtCooldown = 0;
   Game.attackCooldown = 0;
@@ -402,7 +405,7 @@ function handleNetMessage(msg, conn) {
         setRemoteSelf(msg.id, msg.blocks);
         break;
       case "mobs":
-        syncMobsFromHost(msg.arr);
+        syncMobsFromHost(msg.arr, msg.gone);
         break;
       case "hurt":
         damagePlayer(msg.amount);
@@ -769,6 +772,7 @@ function damageMob(mob, dmg, killerConn) {
     broadcastMobs();
     return;
   }
+  noteMobGone(mob.id);   // clients must delete this ghost too
   Game.mobs = Game.mobs.filter((m) => m !== mob);
   const drop = (MOB_TYPES[mob.type] || MOB_TYPES.slime).drop;
   if (drop) {
@@ -901,14 +905,16 @@ function mobSnapshot(m) {
 
 function broadcastMobs() {
   if (Game.net && Game.net.isHost && Game.net.conns.size > 0)
-    Game.net.broadcast({ t: "mobs", arr: Game.mobs.map(mobSnapshot) });
+    Game.net.broadcast({ t: "mobs", arr: Game.mobs.map(mobSnapshot),
+                         gone: Game.goneMobIds.splice(0) });
 }
 
 /* Joiners: follow the host's mob list (positions glide in update()).
  * Uses the generic syncEntities helper in mobs.js — the blink bug
  * ("keep only newly created ones") can't happen twice anymore. */
-function syncMobsFromHost(arr) {
+function syncMobsFromHost(arr, gone) {
   syncEntities(Game.mobs, arr, {
+    gone,
     make: (s) => makeMob(s.id, s.type, s.x, s.y),
     update: (m, s) => Object.assign(m, { tx: s.x, ty: s.y, dir: s.dir,
                                          hp: s.hp, maxHp: s.maxHp, hurt: s.hurt }),
@@ -1077,7 +1083,8 @@ function update(dt) {
           }];
           for (const r of Game.remotePlayers) arr.push({ id: r.id, name: r.name, x: r.x, y: r.y, dir: r.dir, hp: r.hp, color: r.color });
           Game.net.broadcast({ t: "players", arr });
-          Game.net.broadcast({ t: "mobs", arr: Game.mobs.map(mobSnapshot) });
+          Game.net.broadcast({ t: "mobs", arr: Game.mobs.map(mobSnapshot),
+                               gone: Game.goneMobIds.splice(0) });
           // `gone` = drops culled since last send (sent-and-cleared, so it stays tiny)
           Game.net.broadcast({ t: "drops", arr: Game.drops.map(dropSnapshot), gone: Game.goneDropIds.splice(0) });
         }

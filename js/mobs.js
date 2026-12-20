@@ -43,6 +43,15 @@ let nextEntityId = 1;
 function makeEntityId(prefix) { return prefix + (nextEntityId++); }
 let spawnTimer = 1;
 
+/* A mob died or wandered off — remember it so the heartbeat can tell
+ * the CLIENTS (their lists never shrink otherwise: ghost zombies!). */
+function noteMobGone(id) {
+  if (!Game.net || !Game.net.isHost || !Game.goneMobIds) return;
+  Game.goneMobIds.push(id);
+  if (Game.goneMobIds.length > 200)
+    Game.goneMobIds.splice(0, Game.goneMobIds.length - 200);
+}
+
 function makeMob(id, type, x, y) {
   const t = MOB_TYPES[type] || MOB_TYPES.slime;
   return {
@@ -57,21 +66,26 @@ function makeMob(id, type, x, y) {
   };
 }
 
-/* Host & solo only. Spawns mobs at night, makes them hop toward
- * the player, and culls anything that wandered too far away.
- * (Touch damage is handled in main.js so it can hurt remote players too.) */
+/* Host & solo only. Spawns mobs near the player — ANIMALS by day,
+ * MONSTERS by night — makes them hop toward the player, and culls
+ * anything that wandered too far away. (Touch damage is handled in
+ * main.js so it can hurt remote players too.) */
 function updateMobs(dt) {
   const p = Game.player;
-  const night = Game.dayT > 0.5;
 
-  // ---- spawn at night, near but not on top of the player ----
+  // ---- spawn near but not on top of the player, day AND night ----
+  // (the old "night only" gate made chickens/cows UN-spawnable: the
+  // day branch of the type table could never run!)
   spawnTimer -= dt;
-  if (night && spawnTimer <= 0) {
+  if (spawnTimer <= 0) {
     spawnTimer = CONFIG.MOB_SPAWN_EVERY;
     if (Game.mobs.length < CONFIG.MOB_CAP) trySpawnMob();
   }
 
-  // ---- despawn far-away mobs ----
+  // ---- despawn far-away mobs (tell the clients too, no ghosts!) ----
+  for (const m of Game.mobs) {
+    if (Math.abs(m.x - p.x) >= CONFIG.MOB_DESPAWN_DIST) noteMobGone(m.id);
+  }
   Game.mobs = Game.mobs.filter((m) => Math.abs(m.x - p.x) < CONFIG.MOB_DESPAWN_DIST);
 
   // ---- hop around ----
