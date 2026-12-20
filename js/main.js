@@ -314,6 +314,14 @@ function handleNetMessage(msg, conn) {
           Game.drops.push(makeDrop(msg.id, msg.itemId, msg.count, msg.x, msg.y));
         break;
       }
+      case "dropgone": {
+        // a joiner PICKED UP a drop (or it vanished on their screen) —
+        // remove it here and mark it gone so NOBODY can grab it twice
+        const i = Game.drops.findIndex((d) => d.id === msg.id);
+        if (i >= 0) Game.drops.splice(i, 1);
+        if (!Game.goneDropIds.includes(msg.id)) Game.goneDropIds.push(msg.id);
+        break;
+      }
       case "hitplayer": {
         // PVP: a joiner swung at someone. If it's ME, take the hit;
         // otherwise relay it straight to the victim's connection.
@@ -831,9 +839,23 @@ function invFits(inv, id, count) {
   return cap >= count;
 }
 
-/* Pick up drops you're standing on. TRUST THE CLIENT: you just take it
- * and remove it from YOUR list — no host permission, no disappearing
- * items. (If two friends stand on the same drop, both get it. Fine!) */
+/* Removes a drop EVERYWHERE: locally, and — in multiplayer — announced
+ * so no duplicate can appear. Host: mark it gone (the heartbeat tells
+ * every client). Joiner: tell the host (it announces it to everyone).
+ * Without this, two friends could pick up the SAME drop = item dupe! */
+function removeDropGone(id) {
+  const i = Game.drops.findIndex((d) => d.id === id);
+  if (i >= 0) Game.drops.splice(i, 1);
+  if (!Game.net) return;                    // solo: nothing to announce
+  if (Game.net.isHost) {
+    if (!Game.goneDropIds.includes(id)) Game.goneDropIds.push(id);
+  } else {
+    Game.net.sendToHost({ t: "dropgone", id });
+  }
+}
+
+/* Pick up drops you're standing on. TRUST THE CLIENT: you just take it,
+ * then broadcast the disappearance so the item can't be grabbed twice. */
 function updatePickups() {
   const p = Game.player;
   if (p.dead) return;
@@ -845,7 +867,7 @@ function updatePickups() {
     if (!invFits(Game.inventory, d.itemId, d.count)) continue;  // bag full — leave it
     invAdd(Game.inventory, d.itemId, d.count);
     Game.pickedDrops[d.id] = 1;   // remember: never let host sync re-add this one
-    Game.drops.splice(i, 1);
+    removeDropGone(d.id);         // announces the removal to everyone else
     const it = itemOf(d.itemId);
     UI.showMessage("Picked up " + d.count + "× " + it.name, 1500);
   }

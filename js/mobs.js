@@ -250,6 +250,11 @@ function updateDrops(dt) {
   if (gone.length) {
     Game.goneDropIds.push(...gone);
     if (Game.goneDropIds.length > 500) Game.goneDropIds.splice(0, Game.goneDropIds.length - 500);
+    // JOINERS: the host never hears about OUR culls — tell it, so the
+    // drop dies for everyone instead of respawning from the next sync
+    if (Game.net && !Game.net.isHost) {
+      for (const id of gone) Game.net.sendToHost({ t: "dropgone", id });
+    }
   }
 }
 
