@@ -111,6 +111,16 @@ or before they time out and vanish. Then find a quiet spot and eat.
 - **Inventory**: press `E` — tap one slot, then another, to swap them.
   Everything starts **empty**: mine and craft to fill it up.
 
+### 💾 Saving & loading (solo worlds)
+
+- Press **`P`** in a solo world to save it — terrain edits, your position,
+  health, hunger, backpack, even your platform blocks. Saves live in the
+  browser's storage (`localStorage`), one slot.
+- The main menu then shows **📂 Load saved world** (with the save date).
+  Press it to pick up exactly where you left off.
+- **Multiplayer worlds can't be saved**: the host machine *is* the world,
+  and everyone's backpack lives on their own device. Solo only, for now.
+
 ### 🆙 Climbing with platform blocks
 
 While in **🧱 place mode** (or with right-click on desktop), aim at the

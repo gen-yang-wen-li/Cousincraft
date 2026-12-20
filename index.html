@@ -5,7 +5,7 @@
 <!-- viewport-fit + user-scalable=no = good for Android fullscreen -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Cousincraft</title>
-<link rel="stylesheet" href="css/style.css?v=9">
+<link rel="stylesheet" href="css/style.css?v=10">
 </head>
 <body>
 
@@ -26,13 +26,15 @@
     <button id="btn-host" class="big">🌍 Host a world</button>
     <button id="btn-join" class="big">🔗 Join a world</button>
     <button id="btn-solo" class="big alt">🧍 Play alone</button>
+    <button id="btn-load" class="big alt hidden">📂 Load saved world</button>
   </div>
 
   <p id="status" class="status"></p>
 
   <details class="help">
     <summary>How to play</summary>
-    <p><b>Desktop:</b> A/D or ←/→ move · Space/W jump · hold Left-click to mine (or attack slimes!) · Right-click to place · 1-9 or scroll to pick slot · <b>E/I</b> inventory · <b>C</b> crafting · <b>Q</b> eat · <b>F</b> swing at nearest mob <u>or player</u> (friendly fire!) · <b>R</b> drop an item (give it to a friend!).</p>
+    <p><b>Desktop:</b> A/D or ←/→ move · Space/W jump · hold Left-click to mine (or attack slimes!) · Right-click to place · 1-9 or scroll to pick slot · <b>E/I</b> inventory · <b>C</b> crafting · <b>Q</b> eat · <b>F</b> swing at nearest mob <u>or player</u> (friendly fire!) · <b>R</b> drop an item (give it to a friend!) · <b>P</b> save your solo world.</p>
+    <p><b>Save/Load:</b> press <b>P</b> in a solo world to save it; the menu then offers <b>📂 Load saved world</b>. (Multiplayer worlds can't be saved — the host machine <i>is</i> the world.)</p>
     <p><b>Mobs:</b> 🟢 slimes &amp; 🧟 zombies hunt at <i>night</i>; 🐔 chickens &amp; 🐮 cows wander by <i>day</i> (they never fight back). If you die, your items spill on the ground — run them down fast!</p>
     <p><b>Climb hack:</b> Right-click aiming at the <i>lower half of your own body</i> places a see-through <b>platform block</b> — it's solid for <i>you</i> only (friends walk through it) and it lifts you up one tile. Place, jump, place again… climb anywhere!</p>
     <p><b>Phone:</b> Use the on-screen buttons. Tap the world to mine, hit ⛏/🧱 to switch between mining and placing, 🎒 bag · ⚒ craft · 🍖 eat · 📤 drop.</p>
@@ -84,17 +86,17 @@
 <!-- PeerJS library (bundled locally — no CDN needed) -->
 <script src="peerjs.js"></script>
 <!-- Game code, loaded in order. Each file has one job. -->
-<script src="js/config.js?v=9"></script>
-<script src="js/blocks.js?v=9"></script>
-<script src="js/items.js?v=9"></script>
-<script src="js/worldgen.js?v=9"></script>
-<script src="js/world.js?v=9"></script>
-<script src="js/player.js?v=9"></script>
-<script src="js/mobs.js?v=9"></script>
-<script src="js/input.js?v=9"></script>
-<script src="js/renderer.js?v=9"></script>
-<script src="js/ui.js?v=9"></script>
-<script src="js/net.js?v=9"></script>
-<script src="js/main.js?v=9"></script>
+<script src="js/config.js?v=10"></script>
+<script src="js/blocks.js?v=10"></script>
+<script src="js/items.js?v=10"></script>
+<script src="js/worldgen.js?v=10"></script>
+<script src="js/world.js?v=10"></script>
+<script src="js/player.js?v=10"></script>
+<script src="js/mobs.js?v=10"></script>
+<script src="js/input.js?v=10"></script>
+<script src="js/renderer.js?v=10"></script>
+<script src="js/ui.js?v=10"></script>
+<script src="js/net.js?v=10"></script>
+<script src="js/main.js?v=10"></script>
 </body>
 </html>

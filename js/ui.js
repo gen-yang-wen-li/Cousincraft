@@ -25,6 +25,7 @@
 const UI = {
   // ---------- callbacks (main.js assigns these) ----------
   onHost: null, onJoin: null, onSolo: null,
+  onSave: null, onLoad: null,
   onHotbarSelect: null, onSlotSwap: null,
   onCraft: null, onEat: null, onAttack: null, onDrop: null,
 
@@ -40,6 +41,7 @@ const UI = {
     this.els = {
       menu: $("menu"), hud: $("hud"), status: $("status"),
       name: $("name"), room: $("room"), roominfo: $("roominfo"),
+      btnLoad: $("btn-load"),
       hotbar: $("hotbar"), hpfill: $("hpfill"), hptext: $("hptext"),
       hungerfill: $("hungerfill"), hugertext: $("hugertext"),
       invpanel: $("invpanel"), invgrid: $("invgrid"),
@@ -50,6 +52,8 @@ const UI = {
     $("btn-host").addEventListener("click", () => this.onHost && this.onHost(this.getName(), this.getRoom()));
     $("btn-join").addEventListener("click", () => this.onJoin && this.onJoin(this.getName(), this.getRoom()));
     $("btn-solo").addEventListener("click", () => this.onSolo && this.onSolo(this.getName()));
+    $("btn-load").addEventListener("click", () => this.onLoad && this.onLoad());
+    this.refreshSaveSlot();
 
     // Build the hotbar (9 slots, numbered 1-9)
     const n = CONFIG.HOTBAR_SIZE || 9;
@@ -86,6 +90,29 @@ const UI = {
 
   // ---------- name & room ----------
   getName() { return (this.els.name.value || "").trim() || "Steve"; },
+
+  /* Show/hide the "Load saved world" menu button and keep its label
+   * fresh ("saved on <date>"). A corrupt save just means "no save" —
+   * we never crash the menu over bad JSON. */
+  refreshSaveSlot() {
+    const btn = this.els.btnLoad;
+    if (!btn) return;
+    let data = null;
+    try {
+      if (typeof localStorage !== "undefined") {
+        const raw = localStorage.getItem("cousincraft-save");
+        if (raw) data = JSON.parse(raw);
+      }
+    } catch (err) { data = null; }
+    if (data && data.v === 1) {
+      btn.classList.remove("hidden");
+      let when = "";
+      try { if (data.date) when = " (" + new Date(data.date).toLocaleDateString() + ")"; } catch (e) {}
+      btn.textContent = "📂 Load saved world" + when;
+    } else {
+      btn.classList.add("hidden");
+    }
+  },
   getRoom() { return (this.els.room.value || "").trim().toUpperCase(); },
 
   // ---------- menu / screens ----------

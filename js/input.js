@@ -22,6 +22,7 @@ const Input = {
   _eatPending: false,      // Q pressed once
   _attackPending: false,   // F pressed once
   _dropPending: false,     // R pressed once — throw an item
+  _savePending: false,     // P pressed once — save the game
 
   // Called once by main.js at load.
   init() {
@@ -52,6 +53,7 @@ const Input = {
       case 'KeyC':               if (down) this._craftPending  = true; break;
       case 'KeyQ':               if (down) this._eatPending    = true; break;
       case 'KeyR':               if (down) this._dropPending   = true; break;
+      case 'KeyP':               if (down) this._savePending   = true; break;
       case 'KeyF':               if (down) this._attackPending = true; break;
       default:
         // Digit1..Digit9 pick a hotbar slot
@@ -187,4 +189,5 @@ const Input = {
   consumeEat()       { const v = this._eatPending;    this._eatPending    = false; return v; },
   consumeAttack()    { const v = this._attackPending; this._attackPending = false; return v; },
   consumeDrop()      { const v = this._dropPending;   this._dropPending   = false; return v; },
+  consumeSave()      { const v = this._savePending;   this._savePending   = false; return v; },
 };

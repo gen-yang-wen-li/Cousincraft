@@ -73,6 +73,8 @@ window.addEventListener("load", () => {
   UI.onSlotSwap  = (a, b)  => swapSlots(a, b);
   UI.onAttack    = ()      => attackWith(nearestTarget(CONFIG.ATTACK_RANGE));
   UI.onDrop      = ()      => dropSelected();   // 📤 toss item onto the ground
+  UI.onSave      = ()      => saveWorld();      // 💾 write this solo world to localStorage
+  UI.onLoad      = ()      => loadWorld();      // 📂 restore the last save
 
   requestAnimationFrame(loop);
 });
@@ -116,6 +118,92 @@ function startSolo(name) {
   makeWorldAndPlayer(randomSeed(), name);
   Game.state = "playing";
   UI.showGame();
+}
+
+/* ---------------- save / load (SOLO worlds only) ----------------
+ * We stash one save in the browser's localStorage (key SAVE_KEY).
+ * Multiplayer worlds can't be saved: the world IS the host machine,
+ * and everyone's backpack lives on their own device. */
+const SAVE_KEY = "cousincraft-save";
+
+function saveWorld() {
+  if (Game.net) {
+    UI.showMessage("Worlds can only be saved in solo mode!", 2500);
+    return;
+  }
+  const p = Game.player;
+  const data = {
+    v: 1,
+    date: Date.now(),
+    seed: Game.world.seed,
+    edits: Game.world.edits,            // [{x, y, id}, ...] terrain changes
+    player: { x: p.x, y: p.y, hp: p.hp },
+    hunger: Game.hunger,
+    inventory: Game.inventory,          // [{id, count} | null, ...]
+    selfBlocks: selfBlockList(),        // your platform blocks too!
+  };
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+    UI.showMessage("💾 World saved!", 1500);
+    if (UI.refreshSaveSlot) UI.refreshSaveSlot(); // keep the menu button fresh
+  } catch (err) {
+    UI.showMessage("Could not save — browser storage is full?", 2500);
+  }
+}
+
+/* Read + validate the save slot. Returns null when empty or corrupt,
+ * so a junk save never crashes the game — it just looks like "no save". */
+function readSave() {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    if (!data || data.v !== 1 || typeof data.seed !== "number") return null;
+    return data;
+  } catch (err) { return null; }
+}
+
+function loadWorld() {
+  const data = readSave();
+  if (!data) {
+    UI.showMessage("No saved world found yet!", 2000);
+    return;
+  }
+  Game.mode = "solo";
+  makeWorldAndPlayer(data.seed, UI.getName());
+
+  // rebuild every terrain change from the save
+  for (const e of (data.edits || [])) {
+    if (typeof e.x === "number" && typeof e.y === "number") {
+      Game.world.applyRemoteEdit(e);
+    }
+  }
+
+  // put the player back where they stood (ground-checked below)
+  const p = Game.player;
+  if (data.player) {
+    p.x = data.player.x;
+    p.y = data.player.y;
+    p.hp = Math.max(1, Math.min(CONFIG.MAX_HP, data.player.hp || CONFIG.MAX_HP));
+  }
+  Game.hunger = Math.max(0, Math.min(CONFIG.HUNGER_MAX, data.hunger || 0));
+
+  // validate inventory slots — only {id, count} pairs survive
+  if (Array.isArray(data.inventory)) {
+    Game.inventory = data.inventory.slice(0, CONFIG.HOTBAR_SIZE).map((s) =>
+      (s && typeof s.id === "number" && typeof s.count === "number") ? s : null);
+    while (Game.inventory.length < CONFIG.HOTBAR_SIZE) Game.inventory.push(null);
+  }
+
+  // restore platform blocks
+  for (const s of (data.selfBlocks || [])) {
+    if (Array.isArray(s) && s.length === 3) Game.selfBlocks.set(s[0] + "," + s[1], s[2]);
+  }
+
+  Game.state = "playing";
+  UI.showGame();
+  UI.showMessage("📂 World loaded! Welcome back!", 2000);
 }
 
 function startHost(name, room) {
@@ -334,6 +422,7 @@ function updateInteraction(dt) {
   if (Input.consumeEat && Input.consumeEat()) eatSelected();
   if (Input.consumeAttack && Input.consumeAttack()) attackWith(nearestTarget(CONFIG.ATTACK_RANGE));
   if (Input.consumeDrop && Input.consumeDrop()) dropSelected();
+  if (Input.consumeSave && Input.consumeSave()) saveWorld();   // P = save game
 
   // ----- placing (right-click on desktop / tap in "place" mode on touch) -----
   const place = Input.consumePlace();
