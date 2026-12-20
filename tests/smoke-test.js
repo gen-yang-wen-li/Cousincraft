@@ -538,6 +538,27 @@ const mpSave = memStore[SAVE_KEY] ? JSON.parse(memStore[SAVE_KEY]) : null;
 check("multiplayer saves too (mode field = host)", mpSave !== null && mpSave.mode === "host" && mpSave.v === 2);
 Game.net = null;
 
+// --- a LOADED world can be hosted (typed room code + 📂 = joinable) ---
+globalThis.Peer = function () { this.on = () => {}; };   // no real PeerJS here
+UI.els.room.value = "TEST";
+loadWorldFromText(JSON.stringify({
+  v: 2, date: new Date().toISOString(), seed: 4242,
+  edits: [{ x: 5, y: 5, id: BLOCKS_IDS.STONE }],
+  player: { x: 2.5, y: 2.5, hp: 90 }, hunger: 50, inventory: [], selfBlocks: [] }));
+check("load file with room code → world becomes hostable",
+      Game.mode === "host" && Game.isHost === true &&
+      Game.net && Game.net.isHost === true &&
+      Game.world.seed === 4242 && Game.world.get(5, 5) === BLOCKS_IDS.STONE);
+// invalid room code → solo fallback, and the old net state is cleared
+UI.els.room.value = "no!!";
+loadWorldFromText(JSON.stringify({
+  v: 2, date: new Date().toISOString(), seed: 4243,
+  edits: [], player: { x: 2.5, y: 2.5, hp: 90 }, hunger: 50, inventory: [], selfBlocks: [] }));
+check("invalid room code on load → solo, stale net cleared",
+      Game.mode === "solo" && Game.isHost === false && Game.net === null);
+UI.els.room.value = "";
+delete globalThis.Peer;
+
 console.log(failures === 0 ? "\\nALL TESTS PASSED" : "\\n" + failures + " TEST(S) FAILED");
 globalThis.__failures = failures;
 `;

@@ -179,7 +179,11 @@ function loadWorldFromText(text) {
     UI.showMessage("That file isn't a Cousincraft save!", 2500);
     return;
   }
-  loadWorld(data);
+  // Typed a room code in the menu? Then the loaded world is HOSTED —
+  // friends can Join that exact room and get the same terrain.
+  // No room code = plain solo, like before.
+  const room = UI.getRoom ? UI.getRoom() : "";
+  loadWorld(data, room);
 }
 
 /* Read + validate the save slot. Returns null when empty or corrupt,
@@ -195,13 +199,15 @@ function readSave() {
   } catch (err) { return null; }
 }
 
-function loadWorld(data) {
+function loadWorld(data, hostRoom) {
   if (!data) data = readSave();   // no argument = the browser's backup slot
   if (!data) {
     UI.showMessage("No saved world found yet!", 2000);
     return;
   }
   Game.mode = "solo";
+  Game.net = null;          // loading always starts a FRESH session —
+  Game.isHost = false;      // any old multiplayer state is dropped
   makeWorldAndPlayer(data.seed, UI.getName());
 
   // rebuild every terrain change from the save
@@ -244,6 +250,14 @@ function loadWorld(data) {
 
   Game.state = "playing";
   UI.showGame();
+  if (hostRoom) {
+    if (Network.validRoom(hostRoom)) {
+      startHosting(UI.getName(), hostRoom);   // same world, now joinable!
+      UI.showMessage("📂 World loaded — hosting as " + hostRoom.toUpperCase() + "! Friends can Join it.", 3000);
+      return;
+    }
+    UI.showMessage("That room code isn't valid — playing solo instead!", 2500);
+  }
   UI.showMessage("📂 World loaded! Welcome back!", 2000);
 }
 
@@ -252,9 +266,16 @@ function startHost(name, room) {
     UI.setStatus("Room code must be 3–12 letters or numbers!");
     return;
   }
+  makeWorldAndPlayer(randomSeed(), name);   // brand-new random world
+  startHosting(name, room);
+}
+
+/* Opens the CURRENT world to friends — brand new OR freshly loaded
+ * from a save file (that's how a loaded world becomes joinable:
+ * joiners receive seed + edits in the 'welcome' message). */
+function startHosting(name, room) {
   Game.mode = "host";
   Game.isHost = true;
-  makeWorldAndPlayer(randomSeed(), name);
   Game.state = "playing";
   UI.showGame();
 
