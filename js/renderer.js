@@ -388,8 +388,12 @@ const Renderer = {
       if ((hx < 0 && tx < 0) || (hx > this.viewW && tx > this.viewW) ||
           (hy < 0 && ty < 0) || (hy > this.viewH && ty > this.viewH)) continue;
 
-      // Fade out as life runs down (last second of flight).
-      const alpha = Math.max(0, Math.min(1, b.life));
+      // Exact fade: life / maxLife when the snapshot carries maxLife
+      // (every new bullet does). Old snapshots/tests without it fall
+      // back to clamped life — never NaN, never a divide-by-zero.
+      const alpha = (isFinite(b.maxLife) && b.maxLife > 0)
+        ? Math.max(0, Math.min(1, b.life / b.maxLife))
+        : Math.max(0, Math.min(1, b.life));
 
       // Two passes: a soft warm glow, then the hot yellow core.
       ctx.strokeStyle = 'rgba(255,170,60,' + (alpha * 0.5).toFixed(2) + ')';
