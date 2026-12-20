@@ -14,6 +14,51 @@ const Input = {
 
   _keys:  { left: false, right: false, jump: false },
   _touch: { left: false, right: false, jump: false },
+  _holds: {},             // pointerId -> held button ('left'/'right'/'jump')
+
+  /* Where the canvas-drawn touch buttons live, for the CURRENT screen
+   * size. The renderer draws them, this file hit-tests them — one
+   * layout function, so they can never drift apart. Sizes shrink on
+   * small screens and everything hugs the corners with a margin. */
+  touchLayout(w, h) {
+    const B = Math.max(44, Math.min(64, Math.min(w, h) * 0.11));  // button size
+    const M = 14;                                                  // screen margin
+    const gap = Math.max(6, B * 0.15);
+    const btns = [];
+    const add = (id, label, x, y, kind) => btns.push({ id, label, x, y, size: B, kind });
+
+    // bottom-left: walk
+    add('left',  '◀', M, h - M - B, 'hold');
+    add('right', '▶', M + B + gap, h - M - B, 'hold');
+
+    // bottom-right: jump + mine/place toggle
+    add('jump', '⤒', w - M - B, h - M - B, 'hold');
+    add('mode', this.mode === 'place' ? '🧱' : '⛏', w - M - 2 * B - gap, h - M - B, 'mode');
+
+    // item row above the right cluster (right-aligned): bag/craft/eat/drop/save
+    const row = [['bag', '🎒'], ['craft', '⚒'], ['eat', '🍖'], ['drop', '📤'], ['save', '💾']];
+    let x = w - M - B;
+    const y2 = h - M - 2 * B - gap;
+    for (const [id, label] of row) {
+      add(id, label, x, y2, 'tap');
+      x -= B + gap;
+    }
+    return btns;
+  },
+
+  /* A finger landed on a canvas button — do its job instead of mining. */
+  _pressButton(b, pointerId) {
+    if (b.kind === 'hold') {
+      this._touch[b.id] = true;
+      this._holds[pointerId] = b.id;   // remember WHO is holding it
+    } else if (b.kind === 'mode') {
+      this.setMode(this.mode === 'mine' ? 'place' : 'mine');
+    } else if (b.id === 'bag')   { UI.toggleInventoryPanel(); }
+    else if (b.id === 'craft') { UI.toggleCraftPanel(); }
+    else if (b.id === 'eat')   { UI.onEat && UI.onEat(); }
+    else if (b.id === 'drop')  { UI.onDrop && UI.onDrop(); }
+    else if (b.id === 'save')  { UI.onSave && UI.onSave(); }
+  },
   _rightClick: false,      // one right-click waiting to be consumed
   _tap: null,              // one touch tap waiting (used for placing)
   _selectPending: false,   // a hotbar pick waiting to be consumed
@@ -27,9 +72,9 @@ const Input = {
   // Called once by main.js at load.
   init() {
     const canvas = document.getElementById('game');
+    this.canvas = canvas;
     this._wireKeyboard();
     this._wirePointer(canvas);
-    this._wireTouchButtons();
   },
 
   // ---------- keyboard ----------
@@ -76,6 +121,28 @@ const Input = {
       e.preventDefault();
       this.pointer.sx = e.clientX;
       this.pointer.sy = e.clientY;
+
+      // Touch screens: first check the canvas-drawn buttons. If a finger
+      // is on one, it does its job — it must NOT also start mining.
+      if (e.pointerType !== 'mouse' && Input.isTouch) {
+        const w = canvas.clientWidth || window.innerWidth;
+        const h = canvas.clientHeight || window.innerHeight;
+        for (const b of this.touchLayout(w, h)) {
+          if (e.clientX >= b.x && e.clientX <= b.x + b.size &&
+              e.clientY >= b.y && e.clientY <= b.y + b.size) {
+            this._pressButton(b, e.pointerId);
+            return;
+          }
+        }
+        // Joiners reach the game without a tap-gesture, so browsers block
+        // fullscreen there — retry on the first finger-down. Fails silently.
+        try {
+          if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+            document.documentElement.requestFullscreen().catch(() => {});
+          }
+        } catch (err) { /* not allowed — stay windowed */ }
+      }
+
       if (e.button === 2) {
         this._rightClick = true;                       // right-click = place
       } else {
@@ -91,7 +158,14 @@ const Input = {
       this.pointer.sy = e.clientY;
     });
 
-    const up = () => { this.pointer.down = false; };
+    const up = (e) => {
+      this.pointer.down = false;
+      // release whichever canvas button THIS finger was holding
+      if (e && e.pointerId !== undefined && this._holds[e.pointerId]) {
+        this._touch[this._holds[e.pointerId]] = false;
+        delete this._holds[e.pointerId];
+      }
+    };
     canvas.addEventListener('pointerup', up);
     canvas.addEventListener('pointercancel', up);
 
@@ -106,38 +180,11 @@ const Input = {
     }, { passive: false });
   },
 
-  // ---------- on-screen touch buttons ----------
-
-  _wireTouchButtons() {
-    // Hold-to-press buttons: pressed while the finger is on them.
-    const hold = (id, key) => {
-      const el = document.getElementById(id);
-      if (!el) return;
-      const on  = (e) => { e.preventDefault(); this._touch[key] = true; };
-      const off = (e) => { e.preventDefault(); this._touch[key] = false; };
-      el.addEventListener('pointerdown', on);
-      el.addEventListener('pointerup', off);
-      el.addEventListener('pointercancel', off);
-      el.addEventListener('pointerleave', off);  // finger slid off the button
-    };
-    hold('t-left',  'left');
-    hold('t-right', 'right');
-    hold('t-jump',  'jump');
-
-    // ⛏ / 🧱 toggle button
-    const mode = document.getElementById('t-mode');
-    if (mode) {
-      mode.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        this.setMode(this.mode === 'mine' ? 'place' : 'mine');
-      });
-    }
-  },
+  // (The old DOM touch buttons are gone — see touchLayout() above:
+  //  the renderer draws them, this file hit-tests them.)
 
   setMode(m) {
-    this.mode = m;
-    const btn = document.getElementById('t-mode');
-    if (btn) btn.textContent = (m === 'place') ? '🧱' : '⛏';
+    this.mode = m;   // the ⛏/🧱 label is drawn by the renderer from this.mode
   },
 
   // ---------- questions main.js asks ----------

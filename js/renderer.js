@@ -102,6 +102,40 @@ const Renderer = {
       ctx.fillStyle = 'rgba(6, 10, 24, ' + dark + ')';
       ctx.fillRect(0, 0, this.viewW, this.viewH);
     }
+
+    // Phones/tablets: the control buttons live ON the canvas now (they
+    // used to be DOM elements). Input.touchLayout() is the single source
+    // of truth — Input hit-tests the very same rects, so drawing and
+    // tapping can never drift apart.
+    if (typeof Input !== 'undefined' && Input.isTouch && game.state === 'playing') {
+      this._drawTouchButtons(ctx, game);
+    }
+  },
+
+  // ---------- canvas-drawn touch buttons ----------
+
+  _drawTouchButtons(ctx, game) {
+    const btns = Input.touchLayout(this.viewW, this.viewH);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const b of btns) {
+      // held buttons glow so you can see your thumb is registered
+      const held = (b.id === 'left' || b.id === 'right' || b.id === 'jump')
+                   && Input._touch[b.id];
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(b.x, b.y, b.size, b.size, b.size * 0.25);
+      else ctx.rect(b.x, b.y, b.size, b.size);
+      ctx.fillStyle = held ? 'rgba(255,255,255,.30)' : 'rgba(0,0,0,.35)';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(255,255,255,.35)';
+      ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.font = Math.round(b.size * 0.45) + 'px sans-serif';
+      ctx.fillText(b.label, b.x + b.size / 2, b.y + b.size / 2 + 1);
+    }
+    ctx.textAlign = 'start';
+    ctx.textBaseline = 'alphabetic';
   },
 
   // ---------- sky ----------

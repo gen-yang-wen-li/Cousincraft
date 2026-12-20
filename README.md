@@ -54,13 +54,18 @@ state for newcomers; after joining, everyone sees the same blocks.
 
 **Phone / tablet (touch):**
 
-- ◀ ▶ buttons (bottom left) move, ⤒ jumps.
+- The game goes **fullscreen** (and tries landscape) automatically when you
+  press Solo/Host/Join. If your browser refuses, it just stays windowed.
+- The on-screen buttons (◀ ▶ ⤒ ⛏ 🎒 ⚒ 🍖 📤 💾) are **drawn on the canvas**
+  and **resize to fit your screen** — corners hug the edges, buttons shrink
+  on small phones, and held buttons light up so you know your thumb landed.
+- ◀ ▶ (bottom left) move, ⤒ jumps.
 - Tap and hold the world to **mine**.
 - Tap **⛏** to switch to **🧱 place mode**, then tap a block to place it.
   Tap the button again to go back to mining.
 - Tap a hotbar slot to select it.
 - 🎒 opens your inventory (tap two slots to swap them), ⚒ opens crafting,
-  🍖 eats food from your inventory, 📤 drops the selected item.
+  🍖 eats food from your inventory, 📤 drops the selected item, 💾 saves.
 - Tap and hold a mob (or a player!) to attack it — or press `F`.
 - Bonus: you automatically step up 1-tile ledges while walking — no jump
   needed for small steps (see the step-up branch in `js/player.js`).

@@ -140,25 +140,10 @@ button.big:disabled { background: #555; cursor: wait; }
   font-size: 10px; color: #9ab;
 }
 
-/* ---------- touch controls ---------- */
-#touch { position: absolute; inset: 0; pointer-events: none; z-index: 6; }
-#touch button {
-  pointer-events: auto;
-  width: 64px; height: 64px;
-  border-radius: 50%;
-  background: rgba(255,255,255,.14);
-  border: 2px solid rgba(255,255,255,.35);
-  color: #fff; font-size: 24px;
-  position: absolute;
-}
-#touch button:active { background: rgba(255,255,255,.3); }
-
-.tleft  { position: absolute; left: 14px;  bottom: 74px; }
-.tright { position: absolute; right: 14px; bottom: 74px; }
-#t-left  { left: 0; }
-#t-right { left: 76px; }
-#t-mode  { left: 0; }
-#t-jump  { left: 76px; }
+/* ---------- touch controls ----------
+   The on-screen buttons are drawn on the CANVAS now (js/renderer.js
+   _drawTouchButtons, layout from js/input.js touchLayout) so they fit
+   any screen size — no DOM buttons, no CSS positioning needed. */
 
 /* ---------- floating messages ---------- */
 #msg {
@@ -241,12 +226,6 @@ button.big:disabled { background: #555; cursor: wait; }
 .recipe .rin { color: #9ab; font-size: 12px; }
 
 /* ---------- third touch row: bag / craft / eat / drop ---------- */
-.tmid { position: absolute; right: 14px; bottom: 158px; width: 280px; }
-.tmid button { position: absolute; top: 0; }
-#t-bag   { left: 0; }
-#t-craft { left: 72px; }
-#t-eat   { left: 144px; }
-#t-drop  { left: 216px; }
 
 /* ---------- save / load (file-based) ---------- */
 /* the real file picker is invisible; the big menu button clicks it */

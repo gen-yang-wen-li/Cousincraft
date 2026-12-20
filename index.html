@@ -5,7 +5,7 @@
 <!-- viewport-fit + user-scalable=no = good for Android fullscreen -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Cousincraft</title>
-<link rel="stylesheet" href="css/style.css?v=11">
+<link rel="stylesheet" href="css/style.css?v=12">
 </head>
 <body>
 
@@ -38,7 +38,7 @@
     <p><b>Save/Load:</b> press <b>P</b> (or tap 💾) to download your world — terrain, your spot, health, food and <i>everything in your backpack</i> — as a file. Works in <b>every mode</b>, phones included. On the menu, <b>📂 Load world from file</b> reads a save back (it starts as a solo world; friends re-join with a fresh room code).</p>
     <p><b>Mobs:</b> 🟢 slimes &amp; 🧟 zombies hunt at <i>night</i>; 🐔 chickens &amp; 🐮 cows wander by <i>day</i> (they never fight back). If you die, your items spill on the ground — run them down fast!</p>
     <p><b>Climb hack:</b> Right-click aiming at the <i>lower half of your own body</i> places a see-through <b>platform block</b> — it's solid for <i>you</i> only (friends walk through it) and it lifts you up one tile. Place, jump, place again… climb anywhere!</p>
-    <p><b>Phone:</b> Use the on-screen buttons. Tap the world to mine, hit ⛏/🧱 to switch between mining and placing, 🎒 bag · ⚒ craft · 🍖 eat · 📤 drop.</p>
+    <p><b>Phone:</b> the game goes <i>fullscreen</i> automatically. On-screen buttons (◀ ▶ ⤒ ⛏ 🎒 ⚒ 🍖 📤 💾) are drawn on the canvas and fit your screen — tap the world to mine, ⛏/🧱 switches mining/placing.</p>
     <p><b>Multiplayer:</b> One person clicks <i>Host</i> and reads out the room code. Everyone else clicks <i>Join</i> and types it. You need internet (PeerJS uses its free public matchmaking server — but no game server!)</p>
   </details>
 </div>
@@ -65,40 +65,25 @@
   <div id="craftlist"></div>
 </div>
 
-<!-- ============ TOUCH CONTROLS (shown only on touch devices) ============ -->
-<div id="touch" class="hidden">
-  <div class="tleft">
-    <button id="t-left">◀</button>
-    <button id="t-right">▶</button>
-  </div>
-  <div class="tright">
-    <button id="t-mode">⛏</button>
-    <button id="t-jump">⤒</button>
-  </div>
-  <div class="tmid">
-    <button id="t-bag">🎒</button>
-    <button id="t-craft">⚒</button>
-    <button id="t-eat">🍖</button>
-    <button id="t-drop">📤</button>
-  </div>
-</div>
+<!-- Touch controls are drawn ON the canvas now (see js/renderer.js
+     _drawTouchButtons + js/input.js touchLayout) — they fit any screen. -->
 
 <div id="msg" class="hidden"></div>
 
 <!-- PeerJS library (bundled locally — no CDN needed) -->
 <script src="peerjs.js"></script>
 <!-- Game code, loaded in order. Each file has one job. -->
-<script src="js/config.js?v=11"></script>
-<script src="js/blocks.js?v=11"></script>
-<script src="js/items.js?v=11"></script>
-<script src="js/worldgen.js?v=11"></script>
-<script src="js/world.js?v=11"></script>
-<script src="js/player.js?v=11"></script>
-<script src="js/mobs.js?v=11"></script>
-<script src="js/input.js?v=11"></script>
-<script src="js/renderer.js?v=11"></script>
-<script src="js/ui.js?v=11"></script>
-<script src="js/net.js?v=11"></script>
-<script src="js/main.js?v=11"></script>
+<script src="js/config.js?v=12"></script>
+<script src="js/blocks.js?v=12"></script>
+<script src="js/items.js?v=12"></script>
+<script src="js/worldgen.js?v=12"></script>
+<script src="js/world.js?v=12"></script>
+<script src="js/player.js?v=12"></script>
+<script src="js/mobs.js?v=12"></script>
+<script src="js/input.js?v=12"></script>
+<script src="js/renderer.js?v=12"></script>
+<script src="js/ui.js?v=12"></script>
+<script src="js/net.js?v=12"></script>
+<script src="js/main.js?v=12"></script>
 </body>
 </html>

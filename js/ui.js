@@ -46,7 +46,7 @@ const UI = {
       hungerfill: $("hungerfill"), hugertext: $("hugertext"),
       invpanel: $("invpanel"), invgrid: $("invgrid"),
       craftpanel: $("craftpanel"), craftlist: $("craftlist"),
-      msg: $("msg"), touch: $("touch"),
+      msg: $("msg"),
     };
 
     $("btn-host").addEventListener("click", () => this.onHost && this.onHost(this.getName(), this.getRoom()));
@@ -87,16 +87,8 @@ const UI = {
       this.invSlots.push(s);
     }
 
-    // Touch buttons for bag / craft / eat.
-    // (Input.js deliberately does NOT touch these — UI owns its own panels.)
-    const tap = (id, fn) => {
-      const el = $(id);
-      if (el) el.addEventListener("pointerdown", (e) => { e.preventDefault(); fn(); });
-    };
-    tap("t-bag",   () => this.toggleInventoryPanel());
-    tap("t-craft", () => this.toggleCraftPanel());
-    tap("t-eat",   () => this.onEat && this.onEat());
-    tap("t-drop",  () => this.onDrop && this.onDrop());
+    // (The old DOM touch buttons are gone — Input's touchLayout() buttons
+    //  are drawn on the canvas and call these same UI methods directly.)
   },
 
   // ---------- name & room ----------
@@ -113,9 +105,24 @@ const UI = {
   showGame() {
     this.els.menu.classList.add("hidden");
     this.els.hud.classList.remove("hidden");
-    if (typeof Input !== "undefined" && Input.isTouch) {
-      this.els.touch.classList.remove("hidden");
-    }
+    // Phones: go fullscreen (+ landscape) so the world fills the screen.
+    // This runs inside the button tap, which browsers count as a gesture.
+    if (typeof Input !== "undefined" && Input.isTouch) this._goFullscreen();
+  },
+
+  /* Fullscreen + landscape for touch devices. Every call is wrapped:
+   * if the browser says no (iOS Safari, denied, already fullscreen),
+   * the game just stays windowed — never a crash. */
+  _goFullscreen() {
+    try {
+      const el = document.documentElement;
+      if (!document.fullscreenElement && el.requestFullscreen) {
+        el.requestFullscreen().catch(() => {});
+      }
+      if (window.screen && screen.orientation && screen.orientation.lock) {
+        screen.orientation.lock('landscape').catch(() => {});
+      }
+    } catch (err) { /* stay windowed */ }
   },
 
   // BUG FIX: the old version ignored `ms`, so pop-up messages
