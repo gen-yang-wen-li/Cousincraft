@@ -174,6 +174,12 @@ const Renderer = {
     const y0 = Math.floor(cam.y);
     const y1 = Math.ceil(cam.y + this.viewH / TILE);
 
+    // Pre-baked dim strings (0/8 … 8/8 darkness) so the tile loop never
+    // builds rgba(...) strings — quantizing also batches the GPU work.
+    const DIMS = this._dimStrings ||
+      (this._dimStrings = Array.from({ length: 9 }, (_, i) =>
+        'rgba(0,0,0,' + (i / 8).toFixed(3) + ')'));
+
     for (let y = y0; y <= y1; y++) {
       const py = y * TILE - oy;
       for (let x = x0; x <= x1; x++) {
@@ -181,15 +187,35 @@ const Renderer = {
         if (!id) continue;              // air — sky is already behind it
         const def = blockDef(id);
         if (!def.color) continue;       // nothing drawable
-        // Two-tone checkerboard = a cheap, retro "texture".
-        ctx.fillStyle = ((x + y) & 1) ? def.color : def.shade;
-        ctx.fillRect(x * TILE - ox, py, TILE, TILE);
+        const px = x * TILE - ox;
+
+        if (typeof BLOCKS_IDS !== 'undefined' && id === BLOCKS_IDS.TORCH) {
+          // Torch: a little stick with a flickering flame (no full-tile
+          // square — you can see the wall behind it).
+          ctx.fillStyle = '#7a4a22';
+          ctx.fillRect(px + TILE * 0.44, py + TILE * 0.45, TILE * 0.12, TILE * 0.5);
+          const flick = 1 + 0.15 * Math.sin(Date.now() / 120 + x * 3 + y * 7);
+          ctx.fillStyle = def.color;               // orange outer flame
+          ctx.beginPath();
+          ctx.arc(px + TILE * 0.5, py + TILE * 0.35, TILE * 0.2 * flick, 0, 6.283);
+          ctx.fill();
+          ctx.fillStyle = '#ffe08a';               // yellow hot core
+          ctx.beginPath();
+          ctx.arc(px + TILE * 0.5, py + TILE * 0.35, TILE * 0.1 * flick, 0, 6.283);
+          ctx.fill();
+        } else {
+          // Two-tone checkerboard = a cheap, retro "texture".
+          ctx.fillStyle = ((x + y) & 1) ? def.color : def.shade;
+          ctx.fillRect(px, py, TILE, TILE);
+        }
+
         // Light map: dim the tile by how much light reaches it. Deep in
         // a cave this fades to near-black; in daylight it's a no-op.
-        const dim = 1 - this.lightAt(game, x, y);
-        if (dim > 0.02) {
-          ctx.fillStyle = 'rgba(0,0,0,' + dim.toFixed(2) + ')';
-          ctx.fillRect(x * TILE - ox, py, TILE, TILE);
+        // (Torches seed their own tile at 1.0, so flames stay bright.)
+        const q = Math.round((1 - this.lightAt(game, x, y)) * 8);
+        if (q > 0) {
+          ctx.fillStyle = DIMS[q];
+          ctx.fillRect(px, py, TILE, TILE);
         }
       }
     }

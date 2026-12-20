@@ -100,6 +100,11 @@ just like you do — so a single step won't stop a chase. Slimes instead
 Swords hit harder than bare hands. Rotten flesh is gross (it costs you
 hunger) but still food; chicken and beef fill you right up.
 
+- **🕯️ Torches**: craft **coal ×1 + wood ×1 → 2 torches** (⚒ crafting menu).
+  Place them in dark caves — they glow, light the walls around them, and
+  flicker. At **night** the world itself is genuinely dark: sunlight reach
+  shrinks, so a torch is your best friend until dawn.
+
 ### ⚔️ PVP — careful, friendly fire!
 
 In multiplayer your swing (`F` / tap-and-hold) hits the nearest **mob OR
