@@ -578,6 +578,76 @@ check("invalid room code on load → solo, stale net cleared",
 UI.els.room.value = "";
 delete globalThis.Peer;
 
+// --- guns & bullets ---
+check("pistol, shotgun & bullets exist as items",
+      !!itemDef(ITEMS_IDS.PISTOL) && !!itemDef(ITEMS_IDS.SHOTGUN) && !!itemDef(ITEMS_IDS.BULLETS));
+check("guns know their ammo by id", itemDef(ITEMS_IDS.PISTOL).gun.ammoId === ITEMS_IDS.BULLETS &&
+      itemDef(ITEMS_IDS.SHOTGUN).gun.ammoId === ITEMS_IDS.BULLETS);
+
+Game.net = null;
+Game.inventory = new Array(CONFIG.HOTBAR_SIZE).fill(null);
+invAdd(Game.inventory, ITEMS_IDS.PISTOL, 1);
+invAdd(Game.inventory, ITEMS_IDS.SHOTGUN, 1);
+invAdd(Game.inventory, ITEMS_IDS.BULLETS, 20);
+Game.selectedIdx = 0; Game.gunCooldown = 0; Game.bullets = [];
+Game.hunger = CONFIG.HUNGER_MAX; Game.player.hp = CONFIG.MAX_HP; Game.player.dead = false;
+shootGun(Game.player.centerX() + 10, Game.player.centerY());
+check("firing the pistol eats a bullet and spawns one shot",
+      Game.bullets.length === 1 && invCount(Game.inventory, ITEMS_IDS.BULLETS) === 19);
+shootGun(Game.player.centerX() + 10, Game.player.centerY());
+check("fire rate blocks a second shot", Game.bullets.length === 1);
+Game.gunCooldown = 0;
+Game.selectedIdx = 1;
+shootGun(Game.player.centerX() + 10, Game.player.centerY());
+check("shotgun fires a spread of pellets", Game.bullets.length === 1 + itemDef(ITEMS_IDS.SHOTGUN).gun.pellets);
+Game.bullets = [];
+
+// bullets stop at solid rock (direct bullet — no world geometry needed)
+const bgx = Math.round(Game.player.centerX()) + 3, bgy = Math.round(Game.player.centerY());
+Game.world.set(bgx, bgy, BLOCKS_IDS.STONE, false);
+Game.bullets = [{ x: bgx - 1.0, y: bgy + 0.5, vx: 26, vy: 0, dmg: 12, life: 1, from: null, mine: true }];
+for (let i = 0; i < 3 && Game.bullets.length; i++) updateBullets(1 / 60);
+check("bullets stop at solid rock", Game.bullets.length === 0);
+Game.world.set(bgx, bgy, BLOCKS_IDS.AIR, false);
+
+// bullets hurt mobs (solo: the host rules apply to damageMob)
+const bt = makeMob("gt1", "zombie", Game.player.x + 6, Game.player.y);
+Game.mobs.push(bt);
+Game.bullets = [{ x: bt.x - 0.3, y: bt.y + bt.h / 2, vx: 26, vy: 0, dmg: 12, life: 1, from: null, mine: true }];
+updateBullets(1 / 60);
+check("bullets hurt mobs", bt.hp === bt.maxHp - 12 && Game.bullets.length === 0);
+Game.mobs = [];
+
+// PVP: a stranger's bullet hurts ME (my client decides my damage)
+Game.net = { isHost: false, conn: { connectionId: "me" }, sent: [],
+             sendToHost(m) { this.sent.push(m); }, broadcast() {} };
+Game.player.hp = CONFIG.MAX_HP; Game.player.dead = false;
+spawnNetBullet("ally9", { x: Game.player.centerX(), y: Game.player.centerY(),
+                          vx: 0.01, vy: 0, dmg: 10, life: 1 });
+ticks(1);
+check("a stranger's bullet hurts me", Game.player.hp === CONFIG.MAX_HP - 10);
+
+// echoes of my own shot are ignored; someone else's shot is simulated
+const echoCount = Game.bullets.length;
+handleNetMessage({ t: "shoot", from: "me", x: Game.player.centerX(), y: Game.player.centerY(),
+                   vx: 0.01, vy: 0, dmg: 10, life: 1 }, null);
+check("echoes of my own shots are ignored", Game.bullets.length === echoCount);
+handleNetMessage({ t: "shoot", from: "ally9", x: Game.player.centerX() + 3, y: Game.player.centerY(),
+                   vx: -0.01, vy: 0, dmg: 10, life: 5 }, null);
+check("a stranger's shot simulates locally", Game.bullets.length === echoCount + 1);
+
+// host broadcasting its own shots
+Game.net = null;
+const relayed = [];
+Game.net = { isHost: true, conns: new Map([["ally", { send(m) { relayed.push(m); } }]]),
+             broadcast(m) { relayed.push(m); } };
+Game.gunCooldown = 0; Game.bullets = [];
+shootGun(Game.player.centerX() + 10, Game.player.centerY());
+check("host broadcasts shots with from=host",
+      relayed.some((m) => m.t === "shoot" && m.from === "host"));
+Game.net = null;
+Game.player.hp = CONFIG.MAX_HP;
+
 console.log(failures === 0 ? "\\nALL TESTS PASSED" : "\\n" + failures + " TEST(S) FAILED");
 globalThis.__failures = failures;
 `;

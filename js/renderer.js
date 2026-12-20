@@ -94,6 +94,7 @@ const Renderer = {
     this._drawMining(ctx, game, ox, oy);
     this._drawDrops(ctx, game, ox, oy);
     this._drawMobs(ctx, game, ox, oy);
+    this._drawBullets(ctx, game, ox, oy);
     this._drawPlayers(ctx, game, ox, oy);
 
     // Night: a blanket of darkness over everything.
@@ -362,6 +363,21 @@ const Renderer = {
   },
 
   // ---------- mobs (slimes) ----------
+
+  /* Bullets: little glowing tracers (guns in main.js). Bright enough
+   * to see at night — they're their own tiny light show. */
+  _drawBullets(ctx, game, ox, oy) {
+    const bullets = game.bullets;
+    if (!bullets || !bullets.length) return;
+    const TILE = CONFIG.TILE;
+    ctx.fillStyle = '#ffe08a';
+    const r = Math.max(2, TILE * 0.12);
+    for (const b of bullets) {
+      const x = b.x * TILE - ox;
+      const y = b.y * TILE - oy;
+      ctx.fillRect(x - r / 2, y - r / 2, r, r);
+    }
+  },
 
   _drawMobs(ctx, game, ox, oy) {
     const TILE = CONFIG.TILE;

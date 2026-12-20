@@ -14,6 +14,8 @@
  *   speed  - (tool) how much faster mining is, e.g. 3 = 3×
  *   dmg    - (tool/sword) damage when you hit a mob
  *   food   - {hunger, hp} restored when eaten
+ *   gun    - (gun) {dmg, rate (s between shots), pellets, spread (radians),
+ *             speed & life of the bullet (tiles & seconds), ammoKey}
  * ============================================================ */
 
 const ITEMS = [
@@ -28,6 +30,11 @@ const ITEMS = [
   { id: 28, key: "rotten_flesh",  name: "Rotten Flesh",   icon: "🤢", kind: "food", food: { hunger: -10, hp: 5 } },
   { id: 29, key: "raw_chicken",   name: "Raw Chicken",    icon: "🍗", kind: "food", food: { hunger: 15, hp: 2 } },
   { id: 30, key: "beef",          name: "Beef",           icon: "🥩", kind: "food", food: { hunger: 30, hp: 5 } },
+  { id: 31, key: "pistol",        name: "Pistol",         icon: "🔫", kind: "gun",
+    gun: { dmg: 12, rate: 0.35, pellets: 1, spread: 0,    speed: 26, life: 1.1, ammoKey: "BULLETS" } },
+  { id: 32, key: "shotgun",       name: "Shotgun",        icon: "💥", kind: "gun",
+    gun: { dmg: 8,  rate: 0.9,  pellets: 3, spread: 0.24, speed: 22, life: 0.7, ammoKey: "BULLETS" } },
+  { id: 33, key: "bullets",       name: "Bullets",        icon: "🟡", kind: "material" },
 ];
 
 /* Named id lookup: ITEMS_IDS.IRON_SWORD === 14 */
@@ -36,6 +43,12 @@ for (const it of ITEMS) ITEMS_IDS[it.key.toUpperCase()] = it.id;
 
 const ITEMS_BY_ID = {};
 for (const it of ITEMS) ITEMS_BY_ID[it.id] = it;
+
+/* Guns store their ammo by NAME (ammoKey) so the list stays readable —
+ * resolve it to an id now that every item has one. */
+for (const it of ITEMS) {
+  if (it.gun && it.gun.ammoKey) it.gun.ammoId = ITEMS_IDS[it.gun.ammoKey];
+}
 
 function itemDef(id) { return ITEMS_BY_ID[id] || null; }
 
@@ -68,6 +81,12 @@ const RECIPES = [
     in:  [{ id: ITEMS_IDS.GOO, count: 2 }] },
   { out: { id: BLOCKS_IDS.TORCH,        count: 2 },
     in:  [{ id: BLOCKS_IDS.COAL, count: 1 }, { id: BLOCKS_IDS.WOOD, count: 1 }] },
+  { out: { id: ITEMS_IDS.PISTOL,        count: 1 },
+    in:  [{ id: BLOCKS_IDS.IRON, count: 3 }, { id: BLOCKS_IDS.WOOD, count: 2 }] },
+  { out: { id: ITEMS_IDS.SHOTGUN,       count: 1 },
+    in:  [{ id: BLOCKS_IDS.IRON, count: 5 }, { id: BLOCKS_IDS.WOOD, count: 3 }] },
+  { out: { id: ITEMS_IDS.BULLETS,       count: 10 },
+    in:  [{ id: BLOCKS_IDS.COAL, count: 1 }, { id: BLOCKS_IDS.IRON, count: 1 }] },
 ];
 
 /* ---------------- inventory helpers ----------------

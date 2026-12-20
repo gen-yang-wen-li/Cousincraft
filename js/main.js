@@ -17,6 +17,7 @@ const Game = {
 
   camera: { x: 0, y: 0 }, // viewport top-left, in tile units
   mining: null,           // {x, y, progress: 0..1} | null
+  bullets: [],            // projectiles from guns ({x,y,vx,vy,dmg,life,from,mine})
   dayT: 0,                // 0..1 day/night phase
 
   remoteById: {},         // id → remote player (interpolated toward tx,ty)
@@ -79,7 +80,7 @@ window.addEventListener("load", () => {
   UI.onCraft     = (idx)   => craftRecipe(idx);
   UI.onEat       = ()      => eatSelected();
   UI.onSlotSwap  = (a, b)  => swapSlots(a, b);
-  UI.onAttack    = ()      => attackWith(nearestTarget(CONFIG.ATTACK_RANGE));
+  UI.onAttack    = ()      => attackOrShoot();
   UI.onDrop      = ()      => dropSelected();   // 📤 toss item onto the ground
   UI.onSave      = ()      => saveWorld();               // 💾 download the world as a file
   UI.onLoadData  = (text)  => loadWorldFromText(text);   // 📂 a save file was picked
@@ -104,6 +105,8 @@ function makeWorldAndPlayer(seed, name) {
   Game.goneMobIds = [];
   Game.hurtCooldown = 0;
   Game.attackCooldown = 0;
+  Game.gunCooldown = 0;
+  Game.bullets = [];
   Game.remoteHurtAt = {};
   Game.remoteById = {};
   Game.remotePlayers = [];
@@ -250,6 +253,8 @@ function loadWorld(data, hostRoom) {
   Game.deathTimer = 0;
   Game.hurtCooldown = 0;
   Game.attackCooldown = 0;
+  Game.gunCooldown = 0;
+  Game.bullets = [];
 
   Game.state = "playing";
   UI.showGame();
@@ -346,6 +351,15 @@ function handleNetMessage(msg, conn) {
         if (!Game.goneDropIds.includes(msg.id)) Game.goneDropIds.push(msg.id);
         break;
       }
+      case "shoot": {
+        // a joiner fired a gun — simulate it here, and relay to everyone
+        // else (same numbers → everyone's bullets fly the same)
+        const from = conn.connectionId;
+        spawnNetBullet(from, msg);
+        Game.net.broadcast({ t: "shoot", from, x: msg.x, y: msg.y,
+                             vx: msg.vx, vy: msg.vy, dmg: msg.dmg, life: msg.life });
+        break;
+      }
       case "hitplayer": {
         // PVP: a joiner swung at someone. If it's ME, take the hit;
         // otherwise relay it straight to the victim's connection.
@@ -414,6 +428,11 @@ function handleNetMessage(msg, conn) {
         // PVP: the victim applies its OWN damage (trust-the-client,
         // same model as drops — the victim's client decides how it dies)
         damagePlayer(msg.dmg);
+        break;
+      case "shoot":
+        // a shot from someone else — simulate locally. Echoes of MY OWN
+        // shot (relayed back by the host) are ignored: I already have it.
+        if (msg.from !== myNetId()) spawnNetBullet(msg.from, msg);
         break;
       case "drops":
         syncDropsFromHost(msg.arr, msg.gone);
@@ -500,7 +519,7 @@ function updateInteraction(dt) {
   if (Input.consumeInventory && Input.consumeInventory()) UI.toggleInventoryPanel();
   if (Input.consumeCraft && Input.consumeCraft()) UI.toggleCraftPanel();
   if (Input.consumeEat && Input.consumeEat()) eatSelected();
-  if (Input.consumeAttack && Input.consumeAttack()) attackWith(nearestTarget(CONFIG.ATTACK_RANGE));
+  if (Input.consumeAttack && Input.consumeAttack()) attackOrShoot();
   if (Input.consumeDrop && Input.consumeDrop()) dropSelected();
   if (Input.consumeSave && Input.consumeSave()) saveWorld();   // P = save game
 
@@ -537,6 +556,14 @@ function updateInteraction(dt) {
   if (!p.down || Input.mode !== "mine") { Game.mining = null; return; }
 
   const { tx, ty } = screenToTile(p.sx, p.sy);
+
+  // holding a GUN? FIRE toward the cursor instead of mining —
+  // the fire-rate cooldown gates how fast the trigger works
+  if (selectedGun()) {
+    shootGun(tx + 0.5, ty + 0.5);
+    Game.mining = null;
+    return;
+  }
 
   // holding the pointer ON a mob (or a player!) swings instead of mining
   if (inReach(tx, ty) && (mobAtPoint(tx + 0.5, ty + 0.5) || playerAtPoint(tx + 0.5, ty + 0.5))) {
@@ -585,6 +612,7 @@ function consumeSelected(count) {
   return id;
 }
 Game.miningCooldown = 0;
+Game.gunCooldown = 0;
 
 function blockOverlapsPlayer(tx, ty) {
   const p = Game.player;
@@ -799,6 +827,114 @@ function attackPlayer(remote, dmg) {
   }
 }
 
+/* ---------------- guns & bullets ----------------
+ * A gun is just an item with a `gun` stat block (items.js). Firing
+ * spawns a projectile; EVERY client simulates bullets locally from the
+ * same {t:'shoot'} message, so nobody needs positional sync — bullets
+ * live ~1 second and die on the first thing they touch. Damage follows
+ * the usual rules: mobs go through damageMob (host-owned), players are
+ * hurt by their OWN client (trust-the-client, same as melee). */
+
+/* The gun stats of the currently selected hotbar slot, or null. */
+function selectedGun() {
+  const slot = Game.inventory[Game.selectedIdx];
+  if (!slot) return null;
+  const def = itemDef(slot.id);
+  return def && def.gun ? def.gun : null;
+}
+
+/* Who am I on the network? The host is "host" (same name melee PVP
+ * uses); a joiner's own id is its shared connectionId. */
+function myNetId() {
+  if (!Game.net) return null;
+  return Game.net.isHost ? "host"
+                        : (Game.net.conn ? Game.net.conn.connectionId : null);
+}
+
+/* Attack button / F key: shoot if holding a gun, swing otherwise. */
+function attackOrShoot() {
+  if (selectedGun()) {
+    const { tx, ty } = screenToTile(Input.pointer.sx, Input.pointer.sy);
+    shootGun(tx + 0.5, ty + 0.5);
+  } else {
+    attackWith(nearestTarget(CONFIG.ATTACK_RANGE));
+  }
+}
+
+function shootGun(aimX, aimY) {
+  const gun = selectedGun();
+  if (!gun || Game.gunCooldown > 0 || Game.player.dead) return;
+  if (invCount(Game.inventory, gun.ammoId) < 1) {
+    Game.gunCooldown = gun.rate;
+    UI.showMessage("🔫 Out of bullets! Craft more (coal + iron).", 1500);
+    return;
+  }
+  invRemove(Game.inventory, gun.ammoId, 1);
+  Game.gunCooldown = gun.rate;
+
+  const p = Game.player;
+  const ox = p.centerX(), oy = p.centerY();
+  const base = Math.atan2(aimY - oy, aimX - ox);
+  for (let i = 0; i < gun.pellets; i++) {
+    const ang = base + (i - (gun.pellets - 1) / 2) * gun.spread;
+    const b = {
+      x: ox, y: oy,
+      vx: Math.cos(ang) * gun.speed,
+      vy: Math.sin(ang) * gun.speed,
+      dmg: gun.dmg, life: gun.life,
+      from: myNetId(), mine: true,
+    };
+    Game.bullets.push(b);
+    // tell everyone else — same numbers, so everyone simulates alike
+    if (Game.net && Game.net.isHost)
+      Game.net.broadcast({ t: "shoot", from: "host", x: ox, y: oy,
+                           vx: b.vx, vy: b.vy, dmg: b.dmg, life: b.life });
+    else if (Game.net)
+      Game.net.sendToHost({ t: "shoot", x: ox, y: oy,
+                            vx: b.vx, vy: b.vy, dmg: b.dmg, life: b.life });
+  }
+  p.dir = aimX >= ox ? 1 : -1;   // face the way you shot
+}
+
+/* A bullet someone else fired — simulate it locally. */
+function spawnNetBullet(from, msg) {
+  Game.bullets.push({ x: msg.x, y: msg.y, vx: msg.vx, vy: msg.vy,
+                      dmg: msg.dmg, life: msg.life, from, mine: false });
+}
+
+/* Fly every bullet: sub-stepped so nothing tunnels through walls.
+ * Hits: solid rock (stop), mob (damageMob — host rules apply), or ME
+ * (my own client decides my damage — trust-the-client). My own bullets
+ * (mine:true) never hurt me. Runs on EVERY client, host included. */
+function updateBullets(dt) {
+  if (!Game.bullets.length) return;
+  const p = Game.player;
+  const keep = [];
+  for (const b of Game.bullets) {
+    b.life -= dt;
+    if (b.life <= 0) continue;
+    let dead = false;
+    const dist = Math.hypot(b.vx, b.vy) * dt;
+    const steps = Math.max(1, Math.ceil(dist / 0.3));
+    for (let s = 0; s < steps && !dead; s++) {
+      b.x += (b.vx * dt) / steps;
+      b.y += (b.vy * dt) / steps;
+      if (blockIsSolid(Game.world.get(Math.floor(b.x), Math.floor(b.y)))) {
+        dead = true; break;
+      }
+      const mob = mobAtPoint(b.x, b.y);
+      if (mob) { damageMob(mob, b.dmg, null); dead = true; break; }
+      if (!b.mine && !p.dead &&
+          b.x >= p.x && b.x < p.x + p.w && b.y >= p.y && b.y < p.y + p.h) {
+        damagePlayer(b.dmg);
+        dead = true;
+      }
+    }
+    if (!dead) keep.push(b);
+  }
+  Game.bullets = keep;
+}
+
 /* Is the point (tile units) inside another player? For tap-to-attack. */
 function playerAtPoint(px, py) {
   for (const r of Game.remotePlayers) {
@@ -1011,7 +1147,10 @@ function update(dt) {
 
   // mobs: host & solo simulate them; joiners just glide toward updates
   if (Game.attackCooldown > 0) Game.attackCooldown -= dt;
+  if (Game.gunCooldown > 0) Game.gunCooldown -= dt;
   if (Game.hurtCooldown > 0) Game.hurtCooldown -= dt;
+
+  updateBullets(dt);   // EVERY client flies its own copy of every bullet
 
   if (!Game.net || Game.net.isHost) {
     updateMobs(dt);
