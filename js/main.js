@@ -357,7 +357,8 @@ function handleNetMessage(msg, conn) {
         const from = conn.connectionId;
         spawnNetBullet(from, msg);
         Game.net.broadcast({ t: "shoot", from, x: msg.x, y: msg.y,
-                             vx: msg.vx, vy: msg.vy, dmg: msg.dmg, life: msg.life });
+                             vx: msg.vx, vy: msg.vy, dmg: msg.dmg,
+                             life: msg.life, maxLife: msg.maxLife });
         break;
       }
       case "hitplayer": {
@@ -881,17 +882,19 @@ function shootGun(aimX, aimY) {
       x: ox, y: oy,
       vx: Math.cos(ang) * gun.speed,
       vy: Math.sin(ang) * gun.speed,
-      dmg: gun.dmg, life: gun.life,
+      dmg: gun.dmg, life: gun.life, maxLife: gun.life,
       from: myNetId(), mine: true,
     };
     Game.bullets.push(b);
     // tell everyone else — same numbers, so everyone simulates alike
     if (Game.net && Game.net.isHost)
       Game.net.broadcast({ t: "shoot", from: "host", x: ox, y: oy,
-                           vx: b.vx, vy: b.vy, dmg: b.dmg, life: b.life });
+                           vx: b.vx, vy: b.vy, dmg: b.dmg,
+                           life: b.life, maxLife: b.maxLife });
     else if (Game.net)
       Game.net.sendToHost({ t: "shoot", x: ox, y: oy,
-                            vx: b.vx, vy: b.vy, dmg: b.dmg, life: b.life });
+                            vx: b.vx, vy: b.vy, dmg: b.dmg,
+                            life: b.life, maxLife: b.maxLife });
   }
   p.dir = aimX >= ox ? 1 : -1;   // face the way you shot
 }
@@ -899,7 +902,8 @@ function shootGun(aimX, aimY) {
 /* A bullet someone else fired — simulate it locally. */
 function spawnNetBullet(from, msg) {
   Game.bullets.push({ x: msg.x, y: msg.y, vx: msg.vx, vy: msg.vy,
-                      dmg: msg.dmg, life: msg.life, from, mine: false });
+                      dmg: msg.dmg, life: msg.life, maxLife: msg.maxLife,
+                      from, mine: false });
 }
 
 /* Fly every bullet: sub-stepped so nothing tunnels through walls.
