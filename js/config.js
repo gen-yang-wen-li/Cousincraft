@@ -1,0 +1,68 @@
+/* ============================================================
+ * config.js — ALL the game's tunable numbers live here.
+ * Want to change jump height, world size, speed? Edit this file!
+ * ============================================================ */
+
+const CONFIG = {
+  // ---- rendering ----
+  TILE: 16,               // pixel size of one tile
+
+  // ---- world ----
+  WORLD_W: 400,           // world width in tiles
+  WORLD_H: 200,           // world height in tiles
+  DAY_LENGTH: 240,        // seconds for a full day/night cycle
+
+  // ---- player physics (units are tiles & seconds) ----
+  MOVE_SPEED: 5.5,        // running speed (tiles/sec)
+  JUMP_VELOCITY: 11.5,    // jump strength (tiles/sec upward)
+  GRAVITY: 28,            // downward acceleration (tiles/sec^2)
+  MAX_FALL: 20,           // terminal fall speed
+  PLAYER_W: 0.75,         // player hitbox width in tiles
+  PLAYER_H: 1.75,         // player hitbox height in tiles
+  MAX_HP: 100,
+  FALL_SAFE_SPEED: 13,    // land slower than this = no damage
+  RESPAWN_DELAY: 3,       // seconds after death
+
+  // ---- hunger & food ----
+  HUNGER_MAX: 100,
+  HUNGER_DRAIN: 0.2,      // hunger lost per second (~8 min per full bar)
+  STARVE_DPS: 2,          // hp lost per second while hunger is 0
+
+  // ---- combat ----
+  ATTACK_COOLDOWN: 0.4,   // seconds between swings
+  ATTACK_RANGE: 2.5,      // how close a mob must be for the F key
+
+  // ---- mobs (see mobs.js) ----
+  MOB_CAP: 6,             // max mobs alive at once
+  MOB_SPAWN_EVERY: 2.5,   // seconds between spawn attempts at night
+  MOB_MAX_HP: 30,
+  MOB_TOUCH_DAMAGE: 8,    // hp lost when a slime touches you
+  MOB_DESPAWN_DIST: 60,   // mobs farther than this vanish
+
+  // ---- interaction ----
+  REACH: 5,               // how far (in tiles) you can mine/place
+  MINE_COOLDOWN: 0.05,    // small pause between block breaks
+  SELF_BLOCK_ALPHA: 0.55, // see-through-ness of personal platform blocks
+
+  // ---- dropped items (entities on the ground) ----
+  DROP_W: 0.5,            // drop hitbox width in tiles
+  DROP_H: 0.5,            // drop hitbox height in tiles
+  DROP_PICKUP_DELAY: 0.8, // seconds before a THROWN item can be picked up
+  DROP_LIFETIME: 180,     // seconds until an untouched drop despawns
+  DROP_MAX: 40,           // max drops in the world at once
+  DROP_THROW_VX: 5,       // horizontal speed when you toss an item by hand
+
+  // ---- multiplayer (PeerJS) ----
+  // PeerJS connects to its FREE public matchmaking server for handshakes.
+  // We never run a game server — all game data goes peer-to-peer.
+  PEER_PREFIX: "cousincraft-v1-",   // all room ids start with this
+  NET_SEND_HZ: 10,                  // how often positions are sent (per second)
+
+  // ---- inventory ----
+  HOTBAR_SIZE: 9,         // hotbar slots — they all start EMPTY,
+                          // you fill them by mining/looting/crafting
+};
+
+/* handy shortcuts used everywhere else */
+const WORLD_W = CONFIG.WORLD_W;
+const WORLD_H = CONFIG.WORLD_H;

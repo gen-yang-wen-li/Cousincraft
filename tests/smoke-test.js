@@ -1,0 +1,494 @@
+/* ============================================================
+ * tests/smoke-test.js — runs the game headlessly in Node!
+ *
+ * Stubs just enough of the browser (DOM + canvas) to prove the
+ * game logic works: world gen, physics, mining, placing, the
+ * empty-slot inventory, crafting, food/hunger, mobs & combat.
+ * Run it with:   node tests/smoke-test.js
+ *
+ * NOTE: the whole test (game scripts + driver) is eval'd as ONE
+ * script, mimicking a browser page where every <script> tag shares
+ * the same global scope.
+ * ============================================================ */
+
+const fs = require("fs");
+const path = require("path");
+const root = path.join(__dirname, "..");
+
+/* ---------- tiny browser stubs ---------- */
+
+function makeCtx() {
+  return new Proxy({}, {
+    get(t, prop) {
+      if (prop === "createLinearGradient") return () => ({ addColorStop() {} });
+      if (!(prop in t)) return () => {};
+      return t[prop];
+    },
+    set(t, prop, v) { t[prop] = v; return true; },
+  });
+}
+
+const elements = {};
+function makeEl(id) {
+  return {
+    id, value: "", textContent: "", innerHTML: "",
+    style: {}, children: [],
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    addEventListener() {}, appendChild(c) { this.children.push(c); },
+    remove() {},
+    querySelector: () => makeEl(id + ":child"),
+    querySelectorAll: () => [],
+    clientWidth: 800, clientHeight: 600, width: 0, height: 0,
+    getContext: () => makeCtx(),
+  };
+}
+
+const loadListeners = [];
+global.window = {
+  addEventListener: (ev, fn) => { if (ev === "load") loadListeners.push(fn); },
+  devicePixelRatio: 1, innerWidth: 800, innerHeight: 600,
+};
+global.document = {
+  getElementById: (id) => elements[id] || (elements[id] = makeEl(id)),
+  createElement: (tag) => makeEl("new:" + tag),
+};
+let rafCb = null;
+global.requestAnimationFrame = (cb) => { rafCb = cb; };
+
+/* ---------- game scripts, in index.html load order ---------- */
+
+const files = ["config.js", "blocks.js", "items.js", "worldgen.js", "world.js",
+               "player.js", "mobs.js", "input.js", "renderer.js", "ui.js",
+               "net.js", "main.js"];
+const gameSrc = files
+  .map((f) => fs.readFileSync(path.join(root, "js", f), "utf8"))
+  .join("\n");
+
+/* ---------- the test driver (runs inside the same eval scope) ---------- */
+
+const driver = `
+let failures = 0;
+function check(name, cond) {
+  console.log((cond ? "  PASS " : "  FAIL ") + name);
+  if (!cond) failures++;
+}
+let now = 0;
+function tick(ms) { now += ms; const cb = rafCb; rafCb = null; if (cb) cb(now); }
+function ticks(n) { for (let i = 0; i < n; i++) tick(1000 / 60); }
+
+// Safety shims: only kick in if a UI/Input API is missing (e.g. mid-refactor).
+// With the current ui.js & input.js they all switch themselves off.
+if (!UI.setHunger) UI.setHunger = () => {};
+if (!UI.refreshInventory) UI.refreshInventory = () => {};
+if (!UI.toggleInventoryPanel) UI.toggleInventoryPanel = () => {};
+if (!UI.toggleCraftPanel) UI.toggleCraftPanel = () => {};
+if (!Input.consumeInventory) Input.consumeInventory = () => false;
+if (!Input.consumeCraft) Input.consumeCraft = () => false;
+if (!Input.consumeEat) Input.consumeEat = () => false;
+if (!Input.consumeAttack) Input.consumeAttack = () => false;
+
+// fire window "load" and start a solo game.
+// Pin Math.random so the world seed is deterministic → stable tests.
+Math.random = () => 0.5;
+loadListeners.forEach((fn) => fn());
+UI.onSolo("Tester");
+check("game started", Game.state === "playing");
+check("world generated", Game.world && Game.world.w === CONFIG.WORLD_W);
+check("inventory starts EMPTY", Game.inventory.length === CONFIG.HOTBAR_SIZE &&
+      Game.inventory.every((s) => s === null));
+check("hunger is full", Game.hunger === CONFIG.HUNGER_MAX);
+
+ticks(120);   // 2 seconds: fall, land, settle
+check("player landed on ground", Game.player.onGround);
+check("player inside world", Game.player.x >= 0 && Game.player.y < CONFIG.WORLD_H);
+
+// --- mining: hold the pointer on a solid tile near the player ---
+const p = Game.player;
+const mtx = Math.floor(p.x) + 2, mty = Math.floor(p.y + p.h);
+Input.pointer.sx = (mtx - Game.camera.x) * CONFIG.TILE + 8;
+Input.pointer.sy = (mty - Game.camera.y) * CONFIG.TILE + 8;
+Input.pointer.down = true;
+const beforeId = Game.world.get(mtx, mty);
+check("target tile is solid", beforeId !== BLOCKS_IDS.AIR);
+ticks(Math.ceil(blockDef(beforeId).hardness * 60) + 5);
+check("block was mined", Game.world.get(mtx, mty) === BLOCKS_IDS.AIR);
+const drop = blockDef(beforeId).drop;
+check("block dropped an item ENTITY (not instant inventory)",
+      drop != null && Game.drops.length === 1 && Game.drops[0].itemId === drop &&
+      invCount(Game.inventory, drop) === 0);
+
+// --- picking the drop up by walking over it ---
+ticks(20);   // let it settle on the ground
+const dirtDrop = Game.drops[0];
+Game.player.x = dirtDrop.x - 0.1;
+Game.player.y = dirtDrop.y - 0.5;
+Game.player.vy = 0;
+ticks(3);
+check("walking over a drop picks it up",
+      invCount(Game.inventory, drop) === 1 && Game.drops.length === 0);
+Game.player.x -= 2;   // step out of the hole so placing won't hit our own body
+Game.player.y -= 1;
+
+// --- placing: right-click an air tile with a slot selected ---
+Input.pointer.down = false;
+invAdd(Game.inventory, BLOCKS_IDS.DIRT, 2);
+Game.selectedIdx = Game.inventory.findIndex((s) => s && s.id === BLOCKS_IDS.DIRT);
+const dirtBefore = invCount(Game.inventory, BLOCKS_IDS.DIRT);
+Input.pointer.sx = (mtx - Game.camera.x) * CONFIG.TILE + 8;   // refill the hole we mined
+Input.pointer.sy = (mty - Game.camera.y) * CONFIG.TILE + 8;
+Input._rightClick = true;
+ticks(2);
+check("block was placed", Game.world.get(mtx, mty) === BLOCKS_IDS.DIRT);
+check("placing consumed one from the slot", invCount(Game.inventory, BLOCKS_IDS.DIRT) === dirtBefore - 1);
+
+// --- personal platform blocks: place under yourself while airborne ---
+// find a pocket of open air to hover in (search from the spawn column)
+let hoverX = Math.floor(Game.spawn.x), hoverY = -1;
+for (let y = 10; y < CONFIG.WORLD_H - 10 && hoverY < 0; y++) {
+  let clear = true;
+  for (let dx = -1; dx <= 1 && clear; dx++)
+    for (let dy = -3; dy <= 1 && clear; dy++)
+      if (Game.world.get(hoverX + dx, y + dy) !== BLOCKS_IDS.AIR) clear = false;
+  if (clear) hoverY = y;
+}
+check("found open air to test climbing", hoverY > 0);
+Game.player.x = hoverX + 0.1;
+Game.player.y = hoverY;
+Game.player.vy = 0;
+Game.player.dead = false;
+ticks(2);   // let the camera catch up
+const stx = Math.floor(Game.player.x + Game.player.w / 2);
+const sty = Math.floor(Game.player.y + Game.player.h * 0.8);  // lower half
+invAdd(Game.inventory, BLOCKS_IDS.DIRT, 1);
+Game.selectedIdx = Game.inventory.findIndex((s) => s && s.id === BLOCKS_IDS.DIRT);
+Input.pointer.sx = (stx - Game.camera.x) * CONFIG.TILE + 8;
+Input.pointer.sy = (sty - Game.camera.y) * CONFIG.TILE + 8;
+Input._rightClick = true;
+ticks(30);
+check("platform block created", Game.selfBlocks.has(stx + "," + sty));
+check("player lifted onto platform", Game.player.onGround &&
+      Math.abs(Game.player.y - (sty - CONFIG.PLAYER_H)) < 0.05);
+check("world tile itself unchanged", Game.world.get(stx, sty) === BLOCKS_IDS.AIR);
+
+// --- movement: hold right in the open air pocket (no terrain interference) ---
+Game.selfBlocks.clear();          // don't let our ghost platform block us
+Game.player.x = hoverX - 1.0;
+Game.player.y = hoverY;
+Game.player.vy = 0;
+const x0 = Game.player.x;
+Input._keys.right = true;
+ticks(8);
+Input._keys.right = false;
+check("player moved right", Game.player.x > x0 + 0.3);
+
+// --- fall damage: full HP drop down the air column (no death) ---
+Game.player.hp = CONFIG.MAX_HP;
+Game.player.dead = false;
+Game.player.x = hoverX + 0.1;
+Game.player.y = Math.max(1, hoverY - 5);
+Game.player.vy = 0;
+ticks(250);
+check("falling from height hurts", Game.player.hp < CONFIG.MAX_HP && !Game.player.dead);
+
+// --- death + respawn: same fall, but only 1 HP left ---
+Game.player.hp = 1;
+Game.player.dead = false;
+Game.player.x = hoverX + 0.1;
+Game.player.y = Math.max(1, hoverY - 5);
+Game.player.vy = 0;
+ticks(250);
+check("fatal fall kills the player", Game.player.dead);
+ticks(Math.ceil(CONFIG.RESPAWN_DELAY * 60) + 10);
+check("respawned alive", !Game.player.dead && Game.player.hp === CONFIG.MAX_HP);
+
+// --- auto step-up: walk onto a 1-tile ledge without jumping ---
+const sx2 = Math.floor(Game.spawn.x);
+const gy = Math.floor(Game.player.y + Game.player.h);   // top ground row
+// build a guaranteed flat floor + headroom, then add one 1-tile step
+for (let x = sx2 - 3; x <= sx2 + 3; x++) {
+  Game.world.set(x, gy, BLOCKS_IDS.DIRT, false);             // flat floor
+  for (let y = gy - 3; y <= gy - 1; y++)
+    Game.world.set(x, y, BLOCKS_IDS.AIR, false);             // headroom
+}
+Game.world.set(sx2, gy - 1, BLOCKS_IDS.DIRT, false);         // the step
+Game.player.x = sx2 - 2.5;
+Game.player.y = gy - CONFIG.PLAYER_H;
+Game.player.vy = 0;
+Game.player.dead = false;
+ticks(2);
+const gyBefore = Game.player.y;
+Input._keys.right = true;
+let minY = gyBefore;                                         // watch the climb
+for (let i = 0; i < 45; i++) { tick(1000 / 60); minY = Math.min(minY, Game.player.y); }
+Input._keys.right = false;
+check("walked up the 1-tile step", Game.player.x > sx2 &&
+      minY < gyBefore - 0.5);
+
+// --- crafting: wood ×4 → wooden pickaxe, and pickaxes mine faster ---
+invAdd(Game.inventory, BLOCKS_IDS.WOOD, 4);
+craftRecipe(0);   // wooden pickaxe = 4 wood
+check("crafted wooden pickaxe", invCount(Game.inventory, ITEMS_IDS.WOOD_PICKAXE) === 1);
+check("crafting consumed the wood", invCount(Game.inventory, BLOCKS_IDS.WOOD) === 0);
+Game.selectedIdx = Game.inventory.findIndex((s) => s && s.id === ITEMS_IDS.WOOD_PICKAXE);
+check("pickaxe mines stone faster", miningSpeed(BLOCKS_IDS.STONE) === 2);
+craftRecipe(2);   // iron pickaxe — we have no iron
+check("crafting fails without materials", invCount(Game.inventory, ITEMS_IDS.IRON_PICKAXE) === 0);
+
+// --- food & hunger ---
+Game.hunger = 10;
+Game.player.hp = 50;
+Game.player.dead = false;
+invAdd(Game.inventory, ITEMS_IDS.APPLE, 1);
+Game.selectedIdx = Game.inventory.findIndex((s) => s && s.id === ITEMS_IDS.APPLE);
+eatSelected();
+check("eating restores hunger", Game.hunger > 30);
+check("eating heals hp", Game.player.hp > 50);
+check("the apple was eaten", invCount(Game.inventory, ITEMS_IDS.APPLE) === 0);
+
+// --- mobs: spawn a slime, whack it, collect the goo ---
+// (the real clock might be night — clear any slimes the AI spawned earlier)
+Game.mobs = [];
+Game.player.hp = CONFIG.MAX_HP;
+Game.hunger = CONFIG.HUNGER_MAX;
+Game.mobs.push(makeMob(9001, "slime", Game.player.x + 2, Game.player.y - 1));
+const slime = Game.mobs[Game.mobs.length - 1];
+check("slime exists", Game.mobs.length === 1 && slime.hp === CONFIG.MOB_MAX_HP);
+const slimeHp0 = slime.hp;
+// attackAt = tapping/holding on the mob (attackWith = F key, range-checked)
+Game.attackCooldown = 0;
+attackAt(slime.x + slime.w / 2, slime.y + slime.h / 2);
+check("swinging hurts the slime", slime.hp === slimeHp0 - BARE_HAND_DAMAGE);
+for (let i = 0; i < 12 && Game.mobs.includes(slime); i++) {
+  Game.attackCooldown = 0;
+  attackAt(slime.x + slime.w / 2, slime.y + slime.h / 2);
+  ticks(1);
+}
+check("slime died", !Game.mobs.includes(slime));
+const gooDrop = Game.drops.find((d) => d.itemId === ITEMS_IDS.GOO);
+check("slime dropped a goo ENTITY", !!gooDrop);
+Game.player.x = gooDrop.x - 0.1;
+Game.player.y = gooDrop.y - 0.5;
+Game.player.vy = 0;
+ticks(3);
+check("picked up the goo", invCount(Game.inventory, ITEMS_IDS.GOO) >= 1 &&
+      !Game.drops.includes(gooDrop));
+
+// --- regression: CLIENTS (joiners) can pick up drops and report it ---
+// (the old bug: updatePickups ran only on the host, so clients could
+//  never pick anything up, and drop grace never decayed client-side)
+Game.net = { isHost: false, sent: [],
+             sendToHost(msg) { this.sent.push(msg); },
+             broadcast() {}, conns: new Map() };
+Game.drops = [];
+Game.pickedDrops = {};
+Game.drops.push(makeDrop("j900", ITEMS_IDS.GOO, 2, p.x, p.y - 0.5));
+const gooBefore = invCount(Game.inventory, ITEMS_IDS.GOO);
+const appleBefore = invCount(Game.inventory, ITEMS_IDS.APPLE);
+ticks(2);
+check("client picks up a drop locally",
+      invCount(Game.inventory, ITEMS_IDS.GOO) >= gooBefore + 2);
+// trust-the-client: host sync only ADDS, and never resurrects what we grabbed
+syncDropsFromHost([{ id: "j900", itemId: ITEMS_IDS.GOO, count: 2, x: p.x, y: p.y }]);
+check("picked-up drops don't come back from host sync",
+      !Game.drops.some((d) => d.id === "j900"));
+// the client's own drops survive a sync that doesn't know about them
+const localOnly = makeDrop("jmine", BLOCKS_IDS.DIRT, 1, p.x + 3, p.y);
+Game.drops.push(localOnly);
+syncDropsFromHost([{ id: 42, itemId: ITEMS_IDS.GOO, count: 1, x: p.x + 9, y: p.y }]);
+check("host sync keeps the client's own drops",
+      Game.drops.includes(localOnly) && Game.drops.some((d) => d.id === 42));
+// 'gone' list: host tells clients about expired/culled drops (lists can't grow forever)
+Game.drops.push(makeDrop("old", ITEMS_IDS.GOO, 1, p.x + 5, p.y));
+syncDropsFromHost([], ["old"]);
+check("gone list removes culled drops from clients",
+      !Game.drops.some((d) => d.id === "old"));
+
+// --- generic entity sync (mobs.js) — the rules live in ONE place now ---
+check("entity ids are prefixed strings", typeof makeEntityId("h") === "string" &&
+      makeEntityId("h") !== makeEntityId("j"));
+Game.net = null;   // back to solo so spawnDrop uses the "h" prefix
+const soloDropId = spawnDrop(p.x + 1, p.y, ITEMS_IDS.GOO, 1).id;
+check("solo/host drops get an 'h' prefix id", String(soloDropId).startsWith("h"));
+Game.drops = [];
+// syncEntities itself: gone removal + tombstone + follow + additive
+const fakeList = [];
+syncEntities(fakeList, [{ id: "a", v: 1 }], { make: (s) => ({ id: s.id, v: s.v, tx: 0 }),
+                                             update: (e, s) => { e.tx = s.v; } });
+syncEntities(fakeList, [{ id: "a", v: 5 }, { id: "b", v: 2 }],
+             { make: (s) => ({ id: s.id, v: s.v, tx: 0 }), update: (e, s) => { e.tx = s.v; },
+               tombstones: { c: 1 }, gone: [] });
+check("syncEntities adds, follows, and never drops others",
+      fakeList.length === 2 && fakeList[0].tx === 5);
+syncEntities(fakeList, [], { gone: ["a"] });
+check("syncEntities removes gone ids only",
+      fakeList.length === 1 && fakeList[0].id === "b");
+// client copies must FOLLOW the host's positions (they don't run drop
+// physics — without tx/ty updates their drops FLOAT at the spawn point)
+Game.drops = [];
+syncDropsFromHost([{ id: 90, itemId: ITEMS_IDS.GOO, count: 1, x: 10, y: 10 }]);
+syncDropsFromHost([{ id: 90, itemId: ITEMS_IDS.GOO, count: 1, x: 10, y: 14 }]);
+check("existing client drops follow the host's new position",
+      Game.drops.length === 1 && Game.drops[0].ty === 14);
+Game.drops = [];
+// thrown drops must become grabbable on clients too (grace decays there)
+Game.drops.push(makeDrop("j901", ITEMS_IDS.APPLE, 1, p.x, p.y - 0.5));
+Game.drops[Game.drops.length - 1].grace = CONFIG.DROP_PICKUP_DELAY;
+ticks(Math.ceil(CONFIG.DROP_PICKUP_DELAY * 60) + 3);
+check("client drop grace decays and it becomes grabbable",
+      invCount(Game.inventory, ITEMS_IDS.APPLE) >= appleBefore + 1);
+Game.net = null;
+Game.drops = [];
+
+// --- throwing an item onto the ground (how you give items away) ---
+invAdd(Game.inventory, BLOCKS_IDS.STONE, 3);
+Game.selectedIdx = Game.inventory.findIndex((s) => s && s.id === BLOCKS_IDS.STONE);
+dropSelected();
+check("throwing consumes one from the slot", invCount(Game.inventory, BLOCKS_IDS.STONE) === 2);
+const thrown = Game.drops.find((d) => d.itemId === BLOCKS_IDS.STONE);
+check("a stone entity landed on the ground", !!thrown);
+ticks(10);   // still inside the pickup grace period
+check("thrown item can't be insta-picked-up", Game.drops.includes(thrown));
+Game.drops = [];
+
+// --- notifications expire (the old bug: they stayed forever) ---
+let lastTimerMs = null;
+const realSetTimeout = globalThis.setTimeout;
+globalThis.setTimeout = (fn, ms) => { lastTimerMs = ms; return 0; };
+globalThis.clearTimeout = () => {};
+UI.showMessage("Crafted test!", 1500);
+check("messages get an expiry timer", lastTimerMs === 1500);
+UI.showMessage("default timing");
+check("default expiry is sensible", lastTimerMs > 0);
+globalThis.setTimeout = realSetTimeout;
+
+// --- regression: host syncs must not blink existing entities ---
+// (the old bug: sync functions only kept NEWLY created drops/mobs,
+//  so every heartbeat emptied the client's list and refilled it)
+Game.drops = [];
+syncDropsFromHost([{ id: 501, itemId: ITEMS_IDS.GOO, count: 2, x: 10, y: 10 }]);
+syncDropsFromHost([{ id: 501, itemId: ITEMS_IDS.GOO, count: 2, x: 10, y: 10 }]);
+check("drop sync doesn't blink existing drops",
+      Game.drops.length === 1 && Game.drops[0].id === 501);
+Game.mobs = [];
+syncMobsFromHost([{ id: 502, type: "slime", x: 12, y: 12, dir: 1, hp: 20, maxHp: 30, hurt: 0 }]);
+syncMobsFromHost([{ id: 502, type: "slime", x: 12, y: 12, dir: 1, hp: 20, maxHp: 30, hurt: 0 }]);
+check("mob sync doesn't blink existing mobs",
+      Game.mobs.length === 1 && Game.mobs[0].id === 502);
+Game.drops = [];
+Game.mobs = [];
+
+// --- regression: rendering drops with STRING ids must not produce NaN ---
+// (old bug: Math.sin(Date.now()/250 + "j5") → NaN → fillRect drew NOTHING,
+//  so every drop a client spawned was invisible)
+const drawCalls = [];
+const recCtx = new Proxy({}, {
+  get(t, prop) {
+    if (prop === "createLinearGradient") return () => ({ addColorStop() {} });
+    return (...args) => { drawCalls.push(args); };
+  },
+  set(t, prop, v) { t[prop] = v; return true; },
+});
+Renderer.viewW = 800;
+Renderer.viewH = 600;
+Game.drops = [makeDrop("j5", ITEMS_IDS.GOO, 1, 10, 10),
+              makeDrop(7, ITEMS_IDS.APPLE, 1, 11, 10)];
+Renderer._drawDrops(recCtx, Game, 0, 0);
+check("string-id drops draw with finite coordinates",
+      drawCalls.length > 0 &&
+      drawCalls.every((args) => args.every((v) => typeof v !== "number" || Number.isFinite(v))));
+Game.drops = [];
+
+// --- slime touch damages the player ---
+Game.player.hp = CONFIG.MAX_HP;
+Game.hurtCooldown = 0;
+Game.mobs.push(makeMob(9002, "slime", Game.player.x + 0.2, Game.player.y));
+ticks(2);
+check("slime touch hurts the player", Game.player.hp < CONFIG.MAX_HP);
+Game.mobs = [];
+
+// --- new mobs: zombie (hostile), chicken & cow (passive livestock) ---
+check("zombie is tough and mean", MOB_TYPES.zombie.hp === 40 && MOB_TYPES.zombie.touchDmg > 0);
+check("chickens and cows are passive", MOB_TYPES.chicken.touchDmg === 0 && MOB_TYPES.cow.touchDmg === 0);
+Game.player.hp = CONFIG.MAX_HP; Game.player.dead = false; Game.hurtCooldown = 999;
+Game.drops = [];
+Game.mobs.push(makeMob(makeEntityId("m"), "zombie", Game.player.x + 3, Game.player.y));
+const zomb = Game.mobs[Game.mobs.length - 1];
+damageMob(zomb, 100, null);          // solo → host path, kills it
+check("zombie drops rotten flesh", !Game.mobs.includes(zomb) &&
+      Game.drops.some((d) => d.itemId === ITEMS_IDS.ROTTEN_FLESH));
+Game.mobs.push(makeMob(makeEntityId("m"), "cow", 5, 5));
+const cow = Game.mobs[Game.mobs.length - 1];
+damageMob(cow, 100, null);
+check("cow drops beef", !Game.mobs.includes(cow) &&
+      Game.drops.some((d) => d.itemId === ITEMS_IDS.BEEF && d.count >= 2));
+// passive mobs never hurt you even standing on one
+Game.hurtCooldown = 0;
+Game.drops = [];
+Game.mobs.push(makeMob(makeEntityId("m"), "chicken", Game.player.x + 0.1, Game.player.y));
+ticks(2);
+check("standing on a chicken is safe", Game.player.hp > CONFIG.MAX_HP - 1);
+Game.mobs = [];
+
+// --- death spills the whole inventory into the world ---
+Game.inventory = new Array(CONFIG.HOTBAR_SIZE).fill(null);
+invAdd(Game.inventory, ITEMS_IDS.BEEF, 5);
+invAdd(Game.inventory, ITEMS_IDS.APPLE, 2);
+Game.player.hp = CONFIG.MAX_HP; Game.player.dead = false; Game.drops = [];
+damagePlayer(999);
+check("death spills the whole inventory into the world",
+      Game.player.dead && Game.inventory.every((s) => !s) &&
+      Game.drops.some((d) => d.itemId === ITEMS_IDS.BEEF && d.count === 5) &&
+      Game.drops.some((d) => d.itemId === ITEMS_IDS.APPLE && d.count === 2));
+Game.player.dead = false; Game.player.hp = CONFIG.MAX_HP;
+Game.deathTimer = 0; Game.drops = [];
+
+// --- PVP: players hit players (trust-the-client) ---
+Game.mobs = [];
+const pvpSent = [];
+Game.net = { isHost: false, sendToHost: (m) => pvpSent.push(m), conns: new Map() };
+upsertRemote("ally1", "Bob");
+const bob = Game.remoteById["ally1"];
+bob.x = p.x + 1; bob.y = p.y; bob.tx = bob.x; bob.ty = bob.y;
+Game.attackCooldown = 0;
+attackWith(nearestTarget(CONFIG.ATTACK_RANGE));
+check("PVP swing sends hitplayer to the host",
+      pvpSent.some((m) => m.t === "hitplayer" && m.id === "ally1" && m.dmg > 0));
+Game.player.hp = CONFIG.MAX_HP; Game.player.dead = false;
+Game.net = { isHost: true, conns: new Map() };
+handleNetMessage({ t: "hitplayer", id: "host", dmg: 15 }, null);
+check("host takes PVP damage from a joiner", Game.player.hp === CONFIG.MAX_HP - 15);
+Game.player.hp = CONFIG.MAX_HP; Game.player.dead = false;
+Game.net = { isHost: false, conn: { connectionId: "me" } };
+handleNetMessage({ t: "hitplayer", id: "me", dmg: 20 }, null);
+check("victim applies its own PVP damage", Game.player.hp === CONFIG.MAX_HP - 20);
+Game.net = null; deleteRemote("ally1");
+
+// --- humanoid zombies auto step-up 1-tile ledges ---
+Game.mobs = [];
+const ax = Math.round(p.x);
+const sgy = Math.round(p.y + p.h);           // first floor tile under our feet
+for (let x = ax - 2; x <= ax + 7; x++) {
+  for (let y = sgy - 4; y < sgy; y++) Game.world.set(x, y, BLOCKS_IDS.AIR, false);   // air above floor
+  Game.world.set(x, sgy, BLOCKS_IDS.STONE, false);                             // flat floor
+}
+Game.world.set(ax + 1, sgy - 1, BLOCKS_IDS.STONE, false);                      // 1-tile step
+// park the player BEYOND the step so the zombie keeps walking at it
+p.x = ax + 6; p.y = sgy - p.h - 1; p.vx = 0; p.vy = 0;
+const stepZ = makeMob(makeEntityId("m"), "zombie", ax - 1, sgy - MOB_TYPES.zombie.h);
+stepZ.onGround = true;
+Game.mobs.push(stepZ);
+Game.hurtCooldown = 999;                     // ignore touch damage while testing
+const stepZStartY = stepZ.y;
+for (let i = 0; i < 120 && stepZ.x < ax + 1; i++) ticks(1);
+check("zombie walks up a 1-tile step (auto step-up)",
+      stepZ.x >= ax + 1 - 0.01 && stepZ.y <= stepZStartY - 1 + 0.01);
+Game.mobs = [];
+Game.hurtCooldown = 0;
+
+console.log(failures === 0 ? "\\nALL TESTS PASSED" : "\\n" + failures + " TEST(S) FAILED");
+globalThis.__failures = failures;
+`;
+
+eval(gameSrc + "\n" + driver);
+
+process.exitCode = globalThis.__failures ? 1 : 0;

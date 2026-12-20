@@ -1,0 +1,911 @@
+/* ============================================================
+ * main.js — the game conductor.
+ *
+ * Owns the game loop, the camera, mining/placing, fall damage,
+ * hunger, food, crafting, mobs & combat, the inventory hotbar,
+ * and wires the Network into the world.
+ * Read this last — it ties together all the other files.
+ * ============================================================ */
+
+const Game = {
+  state: "menu",          // 'menu' | 'playing'
+  mode: "solo",           // 'solo' | 'host' | 'join'
+  world: null,
+  player: null,
+  net: null,
+  isHost: false,
+
+  camera: { x: 0, y: 0 }, // viewport top-left, in tile units
+  mining: null,           // {x, y, progress: 0..1} | null
+  dayT: 0,                // 0..1 day/night phase
+
+  remoteById: {},         // id → remote player (interpolated toward tx,ty)
+  remotePlayers: [],      // array version for the renderer
+
+  // Inventory: array of slots (null | {id, count}). They all start
+  // EMPTY — you fill them by mining, looting slimes and crafting.
+  inventory: [],
+  selectedIdx: 0,         // index into the hotbar (0 .. CONFIG.HOTBAR_SIZE-1)
+  spawn: { x: 0, y: 0 },
+  deathTimer: 0,
+
+  hunger: CONFIG.HUNGER_MAX,
+  starveAccum: 0,
+  mobs: [],               // slimes! (see mobs.js) — host/solo simulate
+  drops: [],              // item entities on the ground (see mobs.js)
+  pickedDrops: {},        // ids of drops WE picked up (so host sync can't resurrect them)
+  goneDropIds: [],        // host only: ids culled since the last broadcast
+  hurtCooldown: 0,        // seconds until a slime can hurt you again
+  attackCooldown: 0,      // seconds until you can swing again
+  remoteHurtAt: {},       // playerId → last second we sent them 'hurt'
+
+  // Personal "platform" blocks: ghost blocks you place inside your own
+  // lower body. They are solid for YOU only (everyone walks through them)
+  // and lifting you onto one is how you climb. "x,y" string → block id.
+  selfBlocks: new Map(),
+  remoteSelf: {},         // playerId → Map("x,y" → block id), for rendering
+};
+
+let canvas;
+let lastTime = 0, accumulator = 0;
+let netTimer = 0;
+let hotbarCacheKey = "";
+
+const STEP = 1 / 60;   // fixed physics step
+
+
+/* ---------------- startup ---------------- */
+
+window.addEventListener("load", () => {
+  canvas = document.getElementById("game");
+  Renderer.init(canvas);
+  Input.init();
+  UI.init();
+
+  UI.onHost = (name, room) => startHost(name, room);
+  UI.onJoin = (name, room) => startJoin(name, room);
+  UI.onSolo = (name)       => startSolo(name);
+  UI.onHotbarSelect = (i)  => { Game.selectedIdx = i; };
+  // BUG FIX: these were never wired — craft clicks / slot swaps / the 🍖
+  // touch button silently did nothing (callback was null).
+  UI.onCraft     = (idx)   => craftRecipe(idx);
+  UI.onEat       = ()      => eatSelected();
+  UI.onSlotSwap  = (a, b)  => swapSlots(a, b);
+  UI.onAttack    = ()      => attackWith(nearestTarget(CONFIG.ATTACK_RANGE));
+  UI.onDrop      = ()      => dropSelected();   // 📤 toss item onto the ground
+
+  requestAnimationFrame(loop);
+});
+
+/* ---------------- game setup ---------------- */
+
+function randomSeed() { return (Math.random() * 2 ** 31) | 0; }
+
+function makeWorldAndPlayer(seed, name) {
+  Game.world = new World();
+  Game.world.generate(seed);
+  Game.inventory = new Array(CONFIG.HOTBAR_SIZE).fill(null); // empty slots!
+  Game.hunger = CONFIG.HUNGER_MAX;
+  Game.starveAccum = 0;
+  Game.mobs = [];
+  Game.drops = [];
+  Game.pickedDrops = {};
+  Game.goneDropIds = [];
+  Game.hurtCooldown = 0;
+  Game.attackCooldown = 0;
+  Game.remoteHurtAt = {};
+  Game.remoteById = {};
+  Game.remotePlayers = [];
+  Game.mining = null;
+  Game.selfBlocks = new Map();
+  Game.remoteSelf = {};
+
+  // spawn: stand on the surface near the middle of the world
+  const cx = Math.floor(Game.world.w / 2);
+  let sy = 0;
+  const groundIds = [BLOCKS_IDS.GRASS, BLOCKS_IDS.SAND, BLOCKS_IDS.DIRT, BLOCKS_IDS.STONE];
+  for (let y = 0; y < Game.world.h; y++) {
+    if (groundIds.includes(Game.world.get(cx, y))) { sy = y; break; }
+  }
+  Game.spawn = { x: cx + 0.5 - CONFIG.PLAYER_W / 2, y: sy - CONFIG.PLAYER_H };
+  Game.player = new Player(Game.spawn.x, Game.spawn.y, name);
+}
+
+function startSolo(name) {
+  Game.mode = "solo";
+  makeWorldAndPlayer(randomSeed(), name);
+  Game.state = "playing";
+  UI.showGame();
+}
+
+function startHost(name, room) {
+  if (!Network.validRoom(room)) {
+    UI.setStatus("Room code must be 3–12 letters or numbers!");
+    return;
+  }
+  Game.mode = "host";
+  Game.isHost = true;
+  makeWorldAndPlayer(randomSeed(), name);
+  Game.state = "playing";
+  UI.showGame();
+
+  Game.net = new Network();
+  Game.net.onStatus = (text) => UI.setStatus(text);
+  Game.net.onMsg = handleNetMessage;
+  Game.net.onPeerLeft = (id) => {
+    deleteRemote(id);
+    delete Game.remoteHurtAt[id];
+  };
+  Game.net.myName = name;
+  Game.net.host(room);
+  UI.setRoomInfo("Room " + room.toUpperCase() + " · 1 player");
+}
+
+function startJoin(name, room) {
+  if (!Network.validRoom(room)) {
+    UI.setStatus("Please type the room code (3–12 letters or numbers).");
+    return;
+  }
+  Game.mode = "join";
+  Game.isHost = false;
+
+  Game.net = new Network();
+  Game.net.onStatus = (text) => UI.setStatus(text);
+  Game.net.onMsg = handleNetMessage;
+  Game.net.onHostLost = () => {
+    UI.showMessage("The host disconnected!", 4000);
+    setTimeout(() => location.reload(), 4000);
+  };
+  Game.net.myName = name;
+  Game.net.join(room);
+  // world arrives with the 'welcome' message
+}
+
+/* ---------------- multiplayer messages ---------------- */
+
+function handleNetMessage(msg, conn) {
+  if (Game.net.isHost) {
+    switch (msg.t) {
+      case "hello":
+        upsertRemote(conn.connectionId, msg.name);
+        // send the world "recipe" so the newcomer matches our world
+        conn.send({ t: "welcome", seed: Game.world.seed, edits: Game.world.edits,
+                    self: hostSelfSummary() });
+        UI.setRoomInfo("Room · " + (Game.net.conns.size + 1) + " players");
+        break;
+      case "hitmob": {
+        // a remote player is whacking a mob — the host owns mob damage
+        const mob = Game.mobs.find((m) => m.id === msg.id);
+        if (mob) damageMob(mob, msg.dmg, conn);
+        break;
+      }
+      case "drop": {
+        // a joiner broke a block, tossed an item, or died — adopt their drop
+        if (!Game.drops.some((d) => d.id === msg.id))
+          Game.drops.push(makeDrop(msg.id, msg.itemId, msg.count, msg.x, msg.y));
+        break;
+      }
+      case "hitplayer": {
+        // PVP: a joiner swung at someone. If it's ME, take the hit;
+        // otherwise relay it straight to the victim's connection.
+        if (msg.id === "host") damagePlayer(msg.dmg);
+        else {
+          const conn = Game.net.conns.get(msg.id);
+          if (conn) conn.send(msg);
+        }
+        break;
+      }
+      case "self":
+        setRemoteSelf(conn.connectionId, msg.blocks);
+        Game.net.broadcast({ t: "self", id: conn.connectionId, blocks: msg.blocks });
+        break;
+      case "pos":
+        upsertRemote(conn.connectionId, msg.name);
+        Object.assign(Game.remoteById[conn.connectionId], { tx: msg.x, ty: msg.y, dir: msg.dir, hp: msg.hp });
+        break;
+      case "edit":
+        Game.world.set(msg.x, msg.y, msg.id, true);  // record for late joiners
+        Game.net.broadcast(msg);                     // relay to everyone else
+        break;
+    }
+  } else {
+    switch (msg.t) {
+      case "welcome":
+        makeWorldAndPlayer(msg.seed, Game.net.myName);
+        for (const e of msg.edits) Game.world.applyRemoteEdit(e);
+        for (const s of msg.self || []) setRemoteSelf(s.id, s.blocks);
+        Game.state = "playing";
+        UI.showGame();
+        UI.setRoomInfo("Room · joined");
+        break;
+      case "players": {
+        // The host sends EVERYONE's position — including ours. Our own
+        // entry is keyed by our connection id (both sides share it), so
+        // skip it or we'd draw a ghost copy of ourselves.
+        const myId = Game.net.conn ? Game.net.conn.connectionId : null;
+        const seen = {};
+        for (const p of msg.arr) {
+          seen[p.id] = true;
+          if (myId && p.id === myId) { deleteRemote(p.id); continue; }  // that's me!
+          upsertRemote(p.id, p.name);
+          Object.assign(Game.remoteById[p.id], { tx: p.x, ty: p.y, dir: p.dir, hp: p.hp, color: p.color });
+        }
+        // drop anyone who disappeared
+        for (const id of Object.keys(Game.remoteById)) if (!seen[id]) deleteRemote(id);
+        break;
+      }
+      case "edit":
+        Game.world.applyRemoteEdit(msg);
+        break;
+      case "self":
+        setRemoteSelf(msg.id, msg.blocks);
+        break;
+      case "mobs":
+        syncMobsFromHost(msg.arr);
+        break;
+      case "hurt":
+        damagePlayer(msg.amount);
+        break;
+      case "hitplayer":
+        // PVP: the victim applies its OWN damage (trust-the-client,
+        // same model as drops — the victim's client decides how it dies)
+        damagePlayer(msg.dmg);
+        break;
+      case "drops":
+        syncDropsFromHost(msg.arr, msg.gone);
+        break;
+    }
+  }
+}
+
+/* Everyone's platform blocks, for the welcome message: the host's own
+ * plus every joiner's (keyed by the same ids the 'players' message uses). */
+function hostSelfSummary() {
+  const out = [{ id: "host", blocks: selfBlockList() }];
+  for (const [id, m] of Object.entries(Game.remoteSelf)) {
+    const blocks = [];
+    for (const [key, blockId] of m) {
+      const parts = key.split(",");
+      blocks.push([Number(parts[0]), Number(parts[1]), blockId]);
+    }
+    out.push({ id, blocks });
+  }
+  return out;
+}
+
+function upsertRemote(id, name) {
+  if (!Game.remoteById[id]) {
+    Game.remoteById[id] = {
+      id, name: name || "Steve", color: "#8e44ad",
+      x: Game.spawn ? Game.spawn.x : 0, y: Game.spawn ? Game.spawn.y : 0,
+      tx: 0, ty: 0, dir: 1, hp: CONFIG.MAX_HP,
+    };
+    Game.remoteById[id].tx = Game.remoteById[id].x;
+    Game.remoteById[id].ty = Game.remoteById[id].y;
+  }
+  Game.remotePlayers = Object.values(Game.remoteById);
+}
+
+function deleteRemote(id) {
+  delete Game.remoteById[id];
+  delete Game.remoteSelf[id];
+  Game.remotePlayers = Object.values(Game.remoteById);
+  if (Game.net && Game.net.isHost) UI.setRoomInfo("Room · " + (Game.net.conns.size + 1) + " players");
+}
+
+/* Block change that must be shared with everyone */
+function sharedSet(x, y, id) {
+  Game.world.set(x, y, id, Game.isHost);
+  if (!Game.net) return;
+  const msg = { t: "edit", x, y, id };
+  if (Game.net.isHost) Game.net.broadcast(msg);
+  else Game.net.sendToHost(msg);
+}
+
+/* ---------------- mining & placing ---------------- */
+
+function screenToTile(sx, sy) {
+  // The renderer snaps the camera to whole pixels, so we must use the
+  // exact same offset here — otherwise clicks land on the wrong tile.
+  const ox = Math.round(Game.camera.x * CONFIG.TILE);
+  const oy = Math.round(Game.camera.y * CONFIG.TILE);
+  return {
+    tx: Math.floor((sx + ox) / CONFIG.TILE),
+    ty: Math.floor((sy + oy) / CONFIG.TILE),
+  };
+}
+
+function inReach(tx, ty) {
+  const dx = tx + 0.5 - Game.player.centerX();
+  const dy = ty + 0.5 - Game.player.centerY();
+  return dx * dx + dy * dy <= CONFIG.REACH * CONFIG.REACH;
+}
+
+function updateInteraction(dt) {
+  // ----- hotbar selection (number keys / mouse wheel) -----
+  const sel = Input.consumeSelect();
+  if (sel != null && sel >= 0 && sel < CONFIG.HOTBAR_SIZE) {
+    Game.selectedIdx = sel;   // syncUI() will re-highlight the hotbar
+  }
+
+  // ----- panels & quick actions (keys: E/I bag, C craft, Q eat, F attack) -----
+  if (Input.consumeInventory && Input.consumeInventory()) UI.toggleInventoryPanel();
+  if (Input.consumeCraft && Input.consumeCraft()) UI.toggleCraftPanel();
+  if (Input.consumeEat && Input.consumeEat()) eatSelected();
+  if (Input.consumeAttack && Input.consumeAttack()) attackWith(nearestTarget(CONFIG.ATTACK_RANGE));
+  if (Input.consumeDrop && Input.consumeDrop()) dropSelected();
+
+  // ----- placing (right-click on desktop / tap in "place" mode on touch) -----
+  const place = Input.consumePlace();
+  if (place) {
+    const { tx, ty } = screenToTile(place.sx, place.sy);
+    const slot = Game.inventory[Game.selectedIdx];
+    const id = slot ? slot.id : null;
+    // id < 10 means it's a BLOCK — items (tools/food) can't be placed
+    if (id != null && id < 10
+        && inReach(tx, ty)
+        && Game.world.get(tx, ty) === BLOCKS_IDS.AIR) {
+
+      // Aiming at the LOWER HALF of your own body? That places a
+      // personal platform block (solid for you only) and lifts you up.
+      const p = Game.player;
+      const overlapsLowerHalf =
+        tx < p.x + p.w && tx + 1 > p.x &&
+        ty < p.y + p.h && ty + 1 > p.y + p.h / 2;
+
+      if (overlapsLowerHalf) {
+        placeSelfBlock(tx, ty, id);
+      } else if (!blockOverlapsPlayer(tx, ty)) {
+        consumeSelected(1);
+        sharedSet(tx, ty, id);
+      }
+    }
+  }
+
+  // ----- mining (hold pointer on a block) — or whack a mob under the cursor -----
+  const p = Input.pointer;
+  if (!p.down || Input.mode !== "mine") { Game.mining = null; return; }
+
+  const { tx, ty } = screenToTile(p.sx, p.sy);
+
+  // holding the pointer ON a mob (or a player!) swings instead of mining
+  if (inReach(tx, ty) && (mobAtPoint(tx + 0.5, ty + 0.5) || playerAtPoint(tx + 0.5, ty + 0.5))) {
+    attackAt(tx + 0.5, ty + 0.5);
+    Game.mining = null;
+    return;
+  }
+
+  const id = Game.world.get(tx, ty);
+  const def = blockDef(id);
+
+  if (id === BLOCKS_IDS.AIR || !inReach(tx, ty) || def.hardness === Infinity
+      || Game.miningCooldown > 0) {
+    Game.mining = null;
+    return;
+  }
+
+  if (!Game.mining || Game.mining.x !== tx || Game.mining.y !== ty) {
+    Game.mining = { x: tx, y: ty, progress: 0 };
+  }
+  // pickaxes mine rock & wood faster (see miningSpeed below)
+  Game.mining.progress += dt * miningSpeed(id) / def.hardness;
+
+  if (Game.mining.progress >= 1) {
+    sharedSet(tx, ty, BLOCKS_IDS.AIR);
+    // the broken block drops as an ITEM ENTITY on the ground —
+    // walk over it to pick it up (or let a friend grab it!)
+    const dx = tx + 0.5 - CONFIG.DROP_W / 2;
+    const dy = ty + 0.5 - CONFIG.DROP_H / 2;
+    if (def.drop != null) spawnDrop(dx, dy, def.drop, 1);
+    // leaves sometimes also drop an apple to eat
+    if (id === BLOCKS_IDS.LEAVES && Math.random() < 0.25)
+      spawnDrop(dx, dy, ITEMS_IDS.APPLE, 1);
+    Game.mining = null;
+    Game.miningCooldown = CONFIG.MINE_COOLDOWN;
+  }
+}
+
+/* Take `count` out of the selected hotbar slot (slot empties at 0). */
+function consumeSelected(count) {
+  const slot = Game.inventory[Game.selectedIdx];
+  if (!slot) return null;
+  const id = slot.id;
+  slot.count -= count;
+  if (slot.count <= 0) Game.inventory[Game.selectedIdx] = null;
+  return id;
+}
+Game.miningCooldown = 0;
+
+function blockOverlapsPlayer(tx, ty) {
+  const p = Game.player;
+  return tx < p.x + p.w && tx + 1 > p.x && ty < p.y + p.h && ty + 1 > p.y;
+}
+
+/* ---------------- personal platform blocks ---------------- */
+
+function placeSelfBlock(tx, ty, id) {
+  const key = tx + "," + ty;
+  if (Game.selfBlocks.has(key)) return;
+  Game.selfBlocks.set(key, id);
+  consumeSelected(1);
+  liftOnto(tx, ty);          // pop the player up onto the new block
+  sendSelfBlocks();
+}
+
+/* If the player is overlapping the fresh block, stand them on top of it.
+ * This is the "going up" part — placing under your feet lifts you 1 tile. */
+function liftOnto(tx, ty) {
+  const p = Game.player;
+  if (tx < p.x + p.w && tx + 1 > p.x && ty < p.y + p.h && ty + 1 > p.y) {
+    p.y = ty - p.h;
+    if (p.vy > 0) p.vy = 0;
+    p.onGround = true;
+  }
+}
+
+function selfBlockList() {
+  const out = [];
+  for (const [key, id] of Game.selfBlocks) {
+    const parts = key.split(",");
+    out.push([Number(parts[0]), Number(parts[1]), id]);
+  }
+  return out;
+}
+
+function sendSelfBlocks() {
+  if (!Game.net) return;
+  const blocks = selfBlockList();
+  if (Game.net.isHost) Game.net.broadcast({ t: "self", id: "host", blocks });
+  else Game.net.sendToHost({ t: "self", blocks });
+}
+
+function setRemoteSelf(id, blocks) {
+  const m = new Map();
+  for (const b of blocks) m.set(b[0] + "," + b[1], b[2]);
+  Game.remoteSelf[id] = m;
+}
+
+/* ---------------- food, crafting & combat ---------------- */
+
+/* Lose hp (falling, starvation, slime touches, hurt messages). */
+function damagePlayer(amount) {
+  const p = Game.player;
+  if (p.dead) return;
+  p.hp -= amount;
+  if (p.hp <= 0) {
+    p.hp = 0;
+    p.dead = true;
+    Game.deathTimer = CONFIG.RESPAWN_DELAY;
+    spillInventory();
+    UI.showMessage("You died! Your stuff spilled out — go pick it up!",
+                   CONFIG.RESPAWN_DELAY * 1000);
+  }
+}
+
+/* When you die, EVERYTHING you carry leaks out of your pockets as
+ * item entities around your body. Race back before they expire (or
+ * before a friend nicking them... it's PVP out here!). */
+function spillInventory() {
+  const p = Game.player;
+  for (const slot of Game.inventory) {
+    if (!slot) continue;
+    spawnDrop(p.x + (Math.random() - 0.5) * 2,
+              p.y - 0.5, slot.id, slot.count,
+              (Math.random() - 0.5) * 3, -3);
+  }
+  Game.inventory = new Array(CONFIG.HOTBAR_SIZE).fill(null);
+}
+
+/* Eat whatever is in the selected hotbar slot (Q key / Eat button). */
+function eatSelected() {
+  const slot = Game.inventory[Game.selectedIdx];
+  if (!slot) return;
+  const def = itemDef(slot.id);
+  if (!def || def.kind !== "food") {
+    UI.showMessage("That's not food!", 1500);
+    return;
+  }
+  Game.hunger = clamp(Game.hunger + def.food.hunger, 0, CONFIG.HUNGER_MAX);
+  Game.player.hp = Math.min(CONFIG.MAX_HP, Game.player.hp + def.food.hp);
+  slot.count--;
+  if (slot.count <= 0) Game.inventory[Game.selectedIdx] = null;
+  UI.showMessage("Yum! " + def.name, 1500);
+}
+
+/* Craft recipe #idx from the RECIPES list (see items.js). */
+function craftRecipe(idx) {
+  const r = RECIPES[idx];
+  if (!r) return;
+  for (const ing of r.in) {
+    if (invCount(Game.inventory, ing.id) < ing.count) {
+      UI.showMessage("Not enough materials!", 1500);
+      return;
+    }
+  }
+  for (const ing of r.in) invRemove(Game.inventory, ing.id, ing.count);
+  invAdd(Game.inventory, r.out.id, r.out.count);
+  UI.showMessage("Crafted " + itemDef(r.out.id).name + "!", 1500);
+}
+
+/* Swap two inventory slots (tap a slot, then tap another one). */
+function swapSlots(a, b) {
+  if (a === b) return;
+  if (a < 0 || b < 0 || a >= CONFIG.HOTBAR_SIZE || b >= CONFIG.HOTBAR_SIZE) return;
+  const t = Game.inventory[a];
+  Game.inventory[a] = Game.inventory[b];
+  Game.inventory[b] = t;
+}
+
+/* How fast do we mine `targetId` with the selected item?
+ * Pickaxes speed up rock (stone/coal/iron) and wood; bare hands = 1×. */
+function miningSpeed(targetId) {
+  const slot = Game.inventory[Game.selectedIdx];
+  if (!slot) return 1;
+  const def = itemDef(slot.id);
+  if (!def || def.kind !== "tool") return 1;
+  const rocky = targetId === BLOCKS_IDS.STONE || targetId === BLOCKS_IDS.COAL || targetId === BLOCKS_IDS.IRON;
+  const woody = targetId === BLOCKS_IDS.WOOD || targetId === BLOCKS_IDS.LEAVES;
+  return (rocky || woody) ? def.speed : 1;
+}
+
+/* Damage of the selected item (bare hands = 4). */
+function selectedDamage() {
+  const slot = Game.inventory[Game.selectedIdx];
+  const def = slot ? itemDef(slot.id) : null;
+  return (def && def.dmg) || BARE_HAND_DAMAGE;
+}
+
+/* Swing at a mob or player at a point (tap / hold on it). */
+function attackAt(px, py) {
+  if (Game.attackCooldown > 0) return;
+  const mob = mobAtPoint(px, py);
+  if (mob) {
+    Game.attackCooldown = CONFIG.ATTACK_COOLDOWN;
+    damageMob(mob, selectedDamage(), null);
+    return;
+  }
+  const target = playerAtPoint(px, py);
+  if (target) {
+    Game.attackCooldown = CONFIG.ATTACK_COOLDOWN;
+    attackPlayer(target, selectedDamage());
+  }
+}
+
+/* Swing at the nearest mob OR player (F key / Attack button).
+ * CAREFUL: this hits OTHER PLAYERS too — PVP is friendly-fire on! */
+function attackWith(target) {
+  if (!target || Game.attackCooldown > 0) return;
+  const p = Game.player;
+  const w = target.w || CONFIG.PLAYER_W;
+  const h = target.h || CONFIG.PLAYER_H;
+  const dx = (target.x + w / 2) - p.centerX();
+  const dy = (target.y + h / 2) - p.centerY();
+  if (dx * dx + dy * dy > CONFIG.ATTACK_RANGE * CONFIG.ATTACK_RANGE) return;
+  Game.attackCooldown = CONFIG.ATTACK_COOLDOWN;
+  if (target.type) damageMob(target, selectedDamage(), null);   // a mob
+  else attackPlayer(target, selectedDamage());                  // a player!
+}
+
+/* Hurt a mob; when it dies it leaks ITS drop (goo, rotten flesh,
+ * chicken, beef…) as an item entity on the ground for anyone to grab. */
+function damageMob(mob, dmg, killerConn) {
+  // The HOST owns mob hp. Joiners must NOT apply damage locally —
+  // the next 'mobs' broadcast would overwrite it ("can't hurt mobs" bug).
+  // Just ask the host to do it; the flash & hp arrive via the broadcast.
+  if (Game.net && !Game.net.isHost) {
+    Game.net.sendToHost({ t: "hitmob", id: mob.id, dmg });
+    return;
+  }
+  mob.hp -= dmg;
+  mob.hurt = 1;
+  if (mob.hp > 0) {
+    broadcastMobs();
+    return;
+  }
+  Game.mobs = Game.mobs.filter((m) => m !== mob);
+  const drop = (MOB_TYPES[mob.type] || MOB_TYPES.slime).drop;
+  if (drop) {
+    // 50% chance of a bonus second drop — more loot, same vibe
+    const count = drop.count + (Math.random() < 0.5 ? 1 : 0);
+    spawnDrop(mob.x + mob.w / 2 - CONFIG.DROP_W / 2,
+              mob.y + mob.h / 2 - CONFIG.DROP_H / 2, drop.id, count);
+  }
+  broadcastMobs();
+}
+
+/* ---------------- PVP: players can hit players too ----------------
+ * Trust-the-client (same rule as drops): the ATTACKER claims the
+ * damage; the victim's own client applies it and handles its own
+ * death. A joiner asks the host to relay the hit to the victim. */
+function attackPlayer(remote, dmg) {
+  if (!Game.net) return;
+  const msg = { t: "hitplayer", id: remote.id, dmg };
+  if (Game.net.isHost) {
+    const conn = Game.net.conns.get(remote.id);
+    if (conn) conn.send(msg);
+  } else {
+    Game.net.sendToHost(msg);
+  }
+}
+
+/* Is the point (tile units) inside another player? For tap-to-attack. */
+function playerAtPoint(px, py) {
+  for (const r of Game.remotePlayers) {
+    if (px >= r.x && px < r.x + CONFIG.PLAYER_W &&
+        py >= r.y && py < r.y + CONFIG.PLAYER_H) return r;
+  }
+  return null;
+}
+
+/* Nearest thing I can hit: a mob OR another player within range. */
+function nearestTarget(range) {
+  const p = Game.player;
+  const best = nearestMob(range);
+  let bestD = best ? (best.x - p.x) * (best.x - p.x) + (best.y - p.y) * (best.y - p.y) : range * range;
+  let pick = best;
+  for (const r of Game.remotePlayers) {
+    const dx = (r.x + CONFIG.PLAYER_W / 2) - p.centerX();
+    const dy = (r.y + CONFIG.PLAYER_H / 2) - p.centerY();
+    const d = dx * dx + dy * dy;
+    if (d < bestD) { bestD = d; pick = r; }
+  }
+  return pick;
+}
+
+/* ---------------- dropped items (entities on the ground) ---------------- */
+
+/* Drop an item as an entity that falls to the ground and can be
+ * picked up by walking over it — that's how you SHARE items with
+ * friends: toss it (R key / 📤 button) and they grab it. */
+function spawnDrop(x, y, itemId, count, vx = 0, vy = 0, id = null) {
+  // ids are strings with a who-made-it prefix: "h3" (host) or "j7" (joiner)
+  if (id == null) id = makeEntityId(Game.net && !Game.net.isHost ? "j" : "h");
+  const d = makeDrop(id, itemId, count, x, y);
+  d.vx = vx; d.vy = vy;
+  Game.drops.push(d);
+  // in multiplayer, tell the host so every client sees the new drop
+  if (Game.net && !Game.net.isHost)
+    Game.net.sendToHost({ t: "drop", id, x, y, itemId, count });
+  return d;
+}
+
+/* Throw one item from the selected slot onto the ground. */
+function dropSelected() {
+  const slot = Game.inventory[Game.selectedIdx];
+  if (!slot) return;
+  const p = Game.player;
+  const dir = p.dir || 1;
+  const d = spawnDrop(p.centerX() + dir * 0.5 - CONFIG.DROP_W / 2,
+                      p.centerY() - CONFIG.DROP_H / 2,
+                      slot.id, 1, dir * CONFIG.DROP_THROW_VX, -2);
+  d.grace = CONFIG.DROP_PICKUP_DELAY;   // don't insta-pickup your own toss
+  slot.count--;
+  if (slot.count <= 0) Game.inventory[Game.selectedIdx] = null;
+}
+
+/* Is there room in the bag for `count` of `id`? */
+function invFits(inv, id, count) {
+  let cap = 0;
+  for (const s of inv) {
+    if (!s) cap += MAX_STACK;
+    else if (s.id === id) cap += MAX_STACK - s.count;
+  }
+  return cap >= count;
+}
+
+/* Pick up drops you're standing on. TRUST THE CLIENT: you just take it
+ * and remove it from YOUR list — no host permission, no disappearing
+ * items. (If two friends stand on the same drop, both get it. Fine!) */
+function updatePickups() {
+  const p = Game.player;
+  if (p.dead) return;
+  for (let i = Game.drops.length - 1; i >= 0; i--) {
+    const d = Game.drops[i];
+    if (d.grace > 0) continue;   // freshly thrown — give it a moment
+    if (!rectsOverlap(p.x, p.y, p.w, p.h, d.x - 0.2, d.y - 0.2,
+                      d.w + 0.4, d.h + 0.4)) continue;
+    if (!invFits(Game.inventory, d.itemId, d.count)) continue;  // bag full — leave it
+    invAdd(Game.inventory, d.itemId, d.count);
+    Game.pickedDrops[d.id] = 1;   // remember: never let host sync re-add this one
+    Game.drops.splice(i, 1);
+    const it = itemOf(d.itemId);
+    UI.showMessage("Picked up " + d.count + "× " + it.name, 1500);
+  }
+}
+
+function mobSnapshot(m) {
+  return { id: m.id, type: m.type, x: m.x, y: m.y, w: m.w, h: m.h,
+           dir: m.dir, hp: m.hp, maxHp: m.maxHp, hurt: m.hurt };
+}
+
+function broadcastMobs() {
+  if (Game.net && Game.net.isHost && Game.net.conns.size > 0)
+    Game.net.broadcast({ t: "mobs", arr: Game.mobs.map(mobSnapshot) });
+}
+
+/* Joiners: follow the host's mob list (positions glide in update()).
+ * Uses the generic syncEntities helper in mobs.js — the blink bug
+ * ("keep only newly created ones") can't happen twice anymore. */
+function syncMobsFromHost(arr) {
+  syncEntities(Game.mobs, arr, {
+    make: (s) => makeMob(s.id, s.type, s.x, s.y),
+    update: (m, s) => Object.assign(m, { tx: s.x, ty: s.y, dir: s.dir,
+                                         hp: s.hp, maxHp: s.maxHp, hurt: s.hurt }),
+  });
+}
+
+function rectsOverlap(ax, ay, aw, ah, bx, by, bw, bh) {
+  return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+}
+
+/* ---------------- the loop ---------------- */
+
+function loop(now) {
+  requestAnimationFrame(loop);
+
+  if (!lastTime) lastTime = now;
+  let frame = (now - lastTime) / 1000;
+  lastTime = now;
+  if (frame > 0.25) frame = 0.25;      // tab was inactive — don't teleport
+  accumulator += frame;
+
+  while (accumulator >= STEP) {
+    update(STEP);
+    accumulator -= STEP;
+  }
+
+  if (Game.world && Game.player) {
+    updateCamera();
+    Renderer.draw(Game);
+    syncUI();
+  }
+}
+
+function update(dt) {
+  if (Game.state !== "playing") return;
+  const p = Game.player;
+
+  // day/night (cosmetic, independent per client)
+  Game.dayT = (Date.now() / 1000 / CONFIG.DAY_LENGTH) % 1;
+
+  if (Game.miningCooldown > 0) Game.miningCooldown -= dt;
+
+  if (p.dead) {
+    Game.deathTimer -= dt;
+    if (Game.deathTimer <= 0) {
+      p.x = Game.spawn.x; p.y = Game.spawn.y;
+      p.vx = 0; p.vy = 0; p.hp = CONFIG.MAX_HP; p.dead = false;
+      UI.hideMessage();
+    }
+  } else {
+    const impact = p.update(Game.world, Input.moveDir(), Input.jumpHeld(), dt, Game.selfBlocks);
+
+    // fall damage
+    if (impact > CONFIG.FALL_SAFE_SPEED) {
+      damagePlayer(Math.round((impact - CONFIG.FALL_SAFE_SPEED) * 8));
+    }
+
+    updateInteraction(dt);
+  }
+
+  // hunger drains slowly; at zero hunger you start starving
+  Game.hunger = Math.max(0, Game.hunger - CONFIG.HUNGER_DRAIN * dt);
+  if (Game.hunger <= 0 && !p.dead) {
+    Game.starveAccum += CONFIG.STARVE_DPS * dt;
+    if (Game.starveAccum >= 1) {
+      const whole = Math.floor(Game.starveAccum);
+      Game.starveAccum -= whole;
+      damagePlayer(whole);
+    }
+  }
+
+  // mobs: host & solo simulate them; joiners just glide toward updates
+  if (Game.attackCooldown > 0) Game.attackCooldown -= dt;
+  if (Game.hurtCooldown > 0) Game.hurtCooldown -= dt;
+
+  if (!Game.net || Game.net.isHost) {
+    updateMobs(dt);
+    updateDrops(dt);
+    for (const m of Game.mobs) {
+      // touch damage to ME (passive mobs like cows deal 0)
+      // NOTE: use ?? not || — passive mobs deal touchDmg 0, which || would
+      // swallow and replace with the slime's damage!
+      const mt = MOB_TYPES[m.type] || MOB_TYPES.slime;
+      const touch = mt.touchDmg ?? CONFIG.MOB_TOUCH_DAMAGE;
+      if (touch > 0 && !p.dead && Game.hurtCooldown <= 0 &&
+          rectsOverlap(p.x, p.y, p.w, p.h, m.x, m.y, m.w, m.h)) {
+        damagePlayer(touch);
+        Game.hurtCooldown = 1;
+      }
+      // slimes hurt remote players too (host sends them a 'hurt' message)
+      if (Game.net && Game.net.isHost) {
+        for (const r of Game.remotePlayers) {
+          if (rectsOverlap(r.x, r.y, CONFIG.PLAYER_W, CONFIG.PLAYER_H,
+                           m.x, m.y, m.w, m.h)) {
+            const nowS = Date.now() / 1000;
+            if (nowS - (Game.remoteHurtAt[r.id] || 0) > 1) {
+              Game.remoteHurtAt[r.id] = nowS;
+              const conn = Game.net.conns.get(r.id);
+              if (conn) conn.send({ t: "hurt", amount: touch });
+            }
+          }
+        }
+      }
+    }
+  } else {
+    const km = Math.min(1, dt * 10);
+    for (const m of Game.mobs) {
+      m.x += (m.tx - m.x) * km;
+      m.y += (m.ty - m.y) * km;
+      m.hurt = Math.max(0, m.hurt - dt * 3);
+    }
+    for (const d of Game.drops) {
+      if (d.grace > 0) d.grace -= dt;   // thrown drops become grabbable here too
+      d.x += (d.tx - d.x) * km;
+      d.y += (d.ty - d.y) * km;
+    }
+  }
+
+  // Pickup runs for EVERYONE — clients pick up locally and report the
+  // pickup to the host, which removes it from the shared list.
+  // (BUG FIX: this used to sit inside the host-only branch, so clients
+  //  could never pick anything up or receive items from friends.)
+  updatePickups();
+
+  // smooth remote players toward their last known positions
+  const k = Math.min(1, dt * 10);
+  for (const r of Game.remotePlayers) {
+    r.x += (r.tx - r.x) * k;
+    r.y += (r.ty - r.y) * k;
+  }
+
+  // network heartbeat
+  if (Game.net) {
+    netTimer += dt;
+    const interval = 1 / CONFIG.NET_SEND_HZ;
+    if (netTimer >= interval) {
+      netTimer = 0;
+      if (Game.net.isHost) {
+        if (Game.net.conns.size > 0) {
+          const arr = [{
+            id: "host", name: p.name, x: p.x, y: p.y,
+            dir: p.dir, hp: p.hp, color: p.color,
+          }];
+          for (const r of Game.remotePlayers) arr.push({ id: r.id, name: r.name, x: r.x, y: r.y, dir: r.dir, hp: r.hp, color: r.color });
+          Game.net.broadcast({ t: "players", arr });
+          Game.net.broadcast({ t: "mobs", arr: Game.mobs.map(mobSnapshot) });
+          // `gone` = drops culled since last send (sent-and-cleared, so it stays tiny)
+          Game.net.broadcast({ t: "drops", arr: Game.drops.map(dropSnapshot), gone: Game.goneDropIds.splice(0) });
+        }
+      } else {
+        Game.net.sendToHost({ t: "pos", id: "me", name: p.name, x: p.x, y: p.y, dir: p.dir, hp: p.hp });
+      }
+    }
+  }
+}
+
+function updateCamera() {
+  const p = Game.player;
+  const viewW = canvas.clientWidth / CONFIG.TILE;
+  const viewH = canvas.clientHeight / CONFIG.TILE;
+  Game.camera.x = clamp(p.centerX() - viewW / 2, 0, Math.max(0, Game.world.w - viewW));
+  Game.camera.y = clamp(p.centerY() - viewH / 2, 0, Math.max(0, Game.world.h - viewH));
+}
+
+function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+
+/* ---------------- UI sync ---------------- */
+
+function syncUI() {
+  UI.setHp(Game.player.hp, CONFIG.MAX_HP);
+  UI.setHunger(Game.hunger, CONFIG.HUNGER_MAX);
+
+  // only rebuild the hotbar DOM when something actually changed
+  const key = Game.selectedIdx + "|" +
+    Game.inventory.map((s) => (s ? s.id + "x" + s.count : "-")).join(",");
+  if (key !== hotbarCacheKey) {
+    hotbarCacheKey = key;
+    UI.updateHotbar(Game.inventory, Game.selectedIdx);
+    UI.refreshInventory(Game.inventory);
+  }
+}

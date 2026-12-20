@@ -1,0 +1,11 @@
+# editor / OS junk
+*.swp
+*.swo
+*~
+.DS_Store
+
+# pi session exports never belong in the project
+pi-session-*.html
+
+# local build artifacts (the distributable zip lives OUTSIDE the folder)
+Cousincraft.zip

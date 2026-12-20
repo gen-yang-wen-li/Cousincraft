@@ -1,0 +1,249 @@
+/* ============================================================
+   Cousincraft styles — menu, HUD, touch controls
+   ============================================================ */
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  width: 100%; height: 100%;
+  overflow: hidden;
+  background: #000;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  color: #eee;
+  touch-action: none;           /* stop the browser from scrolling/zooming */
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#game { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+.hidden { display: none !important; }
+
+/* ---------- main menu ---------- */
+.panel {
+  position: absolute;
+  left: 50%; top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(420px, 92vw);
+  background: rgba(15, 20, 30, 0.92);
+  border: 2px solid #3a4a63;
+  border-radius: 14px;
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 10;
+  max-height: 92vh;
+  overflow-y: auto;
+}
+
+.logo {
+  text-align: center;
+  font-size: 42px;
+  letter-spacing: 2px;
+  color: #7ec850;
+  text-shadow: 0 3px 0 #2a5216, 0 6px 12px rgba(0,0,0,.6);
+}
+
+.tagline { text-align: center; font-size: 13px; color: #9ab; margin-bottom: 6px; }
+
+label { font-size: 13px; color: #bcd; }
+.hint { color: #788; }
+
+input {
+  padding: 10px;
+  font-size: 16px;
+  border-radius: 8px;
+  border: 1px solid #3a4a63;
+  background: #10161f;
+  color: #eee;
+}
+input:focus { outline: 2px solid #7ec850; }
+
+.buttons { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+
+button {
+  cursor: pointer;
+  border: none;
+  border-radius: 8px;
+  font-size: 16px;
+}
+button.big {
+  padding: 12px;
+  background: #2e7d32;
+  color: #fff;
+  font-weight: 600;
+}
+button.big:hover { background: #379634; }
+button.big.alt { background: #37507a; }
+button.big.alt:hover { background: #46639a; }
+button.big:disabled { background: #555; cursor: wait; }
+
+.status { font-size: 13px; color: #fc6; min-height: 16px; text-align: center; }
+
+.help { font-size: 13px; color: #9ab; }
+.help summary { cursor: pointer; }
+.help p { margin-top: 6px; line-height: 1.4; }
+
+/* ---------- HUD ---------- */
+#hud { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+
+#hpbar {
+  position: absolute; top: 10px; left: 10px;
+  width: 160px; height: 20px;
+  background: rgba(0,0,0,.55);
+  border: 1px solid #555;
+  border-radius: 10px;
+  overflow: hidden;
+}
+#hpfill { height: 100%; width: 100%; background: linear-gradient(#e53935,#b71c1c); transition: width .2s; }
+#hptext {
+  position: absolute; inset: 0;
+  font-size: 12px; line-height: 20px; text-align: center;
+  text-shadow: 0 1px 2px #000;
+}
+
+#roominfo {
+  position: absolute; top: 12px; right: 12px;
+  font-size: 13px; color: #cde;
+  background: rgba(0,0,0,.45);
+  padding: 4px 10px; border-radius: 8px;
+}
+
+#hotbar {
+  position: absolute; bottom: 10px; left: 50%;
+  transform: translateX(-50%);
+  display: flex; gap: 4px;
+  pointer-events: auto;   /* hotbar is tappable */
+}
+.slot {
+  width: 46px; height: 46px;
+  background: rgba(0,0,0,.55);
+  border: 2px solid #445;
+  border-radius: 8px;
+  position: relative;
+  cursor: pointer;
+}
+.slot.selected { border-color: #fff; background: rgba(255,255,255,.15); }
+.slot.empty { opacity: .35; }
+.slot .swatch {
+  position: absolute; inset: 8px;
+  border-radius: 4px;
+}
+.slot .count {
+  position: absolute; bottom: 1px; right: 4px;
+  font-size: 12px; font-weight: 700;
+  text-shadow: 0 1px 2px #000;
+}
+.slot .key {
+  position: absolute; top: 1px; left: 4px;
+  font-size: 10px; color: #9ab;
+}
+
+/* ---------- touch controls ---------- */
+#touch { position: absolute; inset: 0; pointer-events: none; z-index: 6; }
+#touch button {
+  pointer-events: auto;
+  width: 64px; height: 64px;
+  border-radius: 50%;
+  background: rgba(255,255,255,.14);
+  border: 2px solid rgba(255,255,255,.35);
+  color: #fff; font-size: 24px;
+  position: absolute;
+}
+#touch button:active { background: rgba(255,255,255,.3); }
+
+.tleft  { position: absolute; left: 14px;  bottom: 74px; }
+.tright { position: absolute; right: 14px; bottom: 74px; }
+#t-left  { left: 0; }
+#t-right { left: 76px; }
+#t-mode  { left: 0; }
+#t-jump  { left: 76px; }
+
+/* ---------- floating messages ---------- */
+#msg {
+  position: absolute; top: 40%; left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 28px; font-weight: 700;
+  color: #fff; text-shadow: 0 2px 6px #000;
+  z-index: 20; pointer-events: none;
+  background: rgba(0,0,0,.5);
+  padding: 10px 24px; border-radius: 12px;
+}
+
+/* ---------- hunger bar (sits under the hp bar) ---------- */
+#hungerbar {
+  position: absolute; top: 36px; left: 10px;
+  width: 160px; height: 20px;
+  background: rgba(0,0,0,.55);
+  border: 1px solid #555;
+  border-radius: 10px;
+  overflow: hidden;
+}
+#hungerfill { height: 100%; width: 100%; background: linear-gradient(#e8a33d,#c07f1f); transition: width .2s; }
+#hugertext {
+  position: absolute; inset: 0;
+  font-size: 12px; line-height: 20px; text-align: center;
+  text-shadow: 0 1px 2px #000;
+}
+
+/* ---------- inventory & crafting panels ---------- */
+.gamepanel {
+  position: absolute; left: 50%; top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(440px, 92vw);
+  max-height: 80vh; overflow-y: auto;
+  background: rgba(18, 22, 30, .95);
+  border: 2px solid #445;
+  border-radius: 12px;
+  padding: 14px 16px;
+  color: #eee;
+  z-index: 25;
+}
+.gamepanel h3 { margin: 0 0 6px; }
+.panelhint { color: #9ab; font-size: 12px; margin: 0 0 10px; }
+
+#invgrid {
+  display: grid;
+  grid-template-columns: repeat(3, 64px);
+  gap: 8px;
+  justify-content: center;
+}
+#invgrid .slot { width: 64px; height: 64px; }
+.slot .icon {
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 30px; line-height: 1;
+  text-shadow: 0 2px 3px rgba(0,0,0,.5);
+}
+.slot .swatch2 {
+  position: absolute; inset: 10px;
+  border-radius: 5px;
+  border: 1px solid rgba(0,0,0,.45);
+}
+
+.recipe {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 10px; margin-bottom: 8px;
+  background: rgba(255,255,255,.06);
+  border: 1px solid #334; border-radius: 8px;
+  cursor: pointer;
+}
+.recipe:hover:not(.disabled) { background: rgba(255,255,255,.12); }
+.recipe.disabled { opacity: .4; cursor: default; }
+.recipe .ricon { font-size: 24px; width: 32px; text-align: center; }
+.recipe .rswatch {
+  display: inline-block; width: 22px; height: 22px;
+  border-radius: 4px; border: 1px solid rgba(0,0,0,.45);
+  vertical-align: middle;
+}
+.recipe .rname { flex: 1; font-weight: 700; }
+.recipe .rin { color: #9ab; font-size: 12px; }
+
+/* ---------- third touch row: bag / craft / eat / drop ---------- */
+.tmid { position: absolute; right: 14px; bottom: 158px; width: 280px; }
+.tmid button { position: absolute; top: 0; }
+#t-bag   { left: 0; }
+#t-craft { left: 72px; }
+#t-eat   { left: 144px; }
+#t-drop  { left: 216px; }

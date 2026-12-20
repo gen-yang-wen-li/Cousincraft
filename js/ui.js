@@ -1,0 +1,297 @@
+/* ============================================================
+ * ui.js — menus, HUD (health + hunger), hotbar, inventory and
+ * crafting panels. ALL the DOM work lives here; game logic
+ * stays in main.js.
+ *
+ * main.js plugs in by assigning callbacks:
+ *   UI.onHost(name, room)      "Host a world" clicked
+ *   UI.onJoin(name, room)      "Join a world" clicked
+ *   UI.onSolo(name)            "Play alone" clicked
+ *   UI.onHotbarSelect(idx)     hotbar slot tapped / key 1-9
+ *   UI.onSlotSwap(a, b)        two inventory slots swapped
+ *   UI.onCraft(recipeIndex)    a recipe's craft button clicked
+ *   UI.onEat()                 eat button (Q key or 🍖 button)
+ *   UI.onAttack()              attack button (reserved)
+ *
+ * main.js calls into UI:
+ *   UI.setHp(hp, max)          UI.setHunger(hunger, max)
+ *   UI.updateHotbar(slots, idx)         full hotbar refresh
+ *   UI.refreshInventory(slots)          inventory contents changed
+ *   UI.toggleInventoryPanel()  UI.toggleCraftPanel()
+ *   UI.isInventoryOpen()       UI.isCraftOpen()
+ *   UI.setStatus / setRoomInfo / showGame / showMessage / hideMessage
+ * ============================================================ */
+
+const UI = {
+  // ---------- callbacks (main.js assigns these) ----------
+  onHost: null, onJoin: null, onSolo: null,
+  onHotbarSelect: null, onSlotSwap: null,
+  onCraft: null, onEat: null, onAttack: null, onDrop: null,
+
+  els: {},
+  hotbarSlots: [],   // the 9 slot <div>s in the bottom hotbar
+  invSlots: [],      // the 9 slot <div>s in the inventory grid
+  selectedIdx: 0,
+  _invSel: null,     // first inventory slot tapped (waiting for a swap partner)
+
+  // Called once by main.js. Only wires things up — no game logic here.
+  init() {
+    const $ = (id) => document.getElementById(id);
+    this.els = {
+      menu: $("menu"), hud: $("hud"), status: $("status"),
+      name: $("name"), room: $("room"), roominfo: $("roominfo"),
+      hotbar: $("hotbar"), hpfill: $("hpfill"), hptext: $("hptext"),
+      hungerfill: $("hungerfill"), hugertext: $("hugertext"),
+      invpanel: $("invpanel"), invgrid: $("invgrid"),
+      craftpanel: $("craftpanel"), craftlist: $("craftlist"),
+      msg: $("msg"), touch: $("touch"),
+    };
+
+    $("btn-host").addEventListener("click", () => this.onHost && this.onHost(this.getName(), this.getRoom()));
+    $("btn-join").addEventListener("click", () => this.onJoin && this.onJoin(this.getName(), this.getRoom()));
+    $("btn-solo").addEventListener("click", () => this.onSolo && this.onSolo(this.getName()));
+
+    // Build the hotbar (9 slots, numbered 1-9)
+    const n = CONFIG.HOTBAR_SIZE || 9;
+    for (let i = 0; i < n; i++) {
+      const s = this._buildSlot(i + 1);
+      s.addEventListener("click", () => {
+        if (this.onHotbarSelect) this.onHotbarSelect(i);
+        // keep Input's keyboard selection in sync
+        if (typeof Input !== "undefined" && Input.setSelection) Input.setSelection(i);
+      });
+      this.els.hotbar.appendChild(s);
+      this.hotbarSlots.push(s);
+    }
+
+    // Build the inventory grid (same 9 slots, tap two to swap)
+    for (let i = 0; i < n; i++) {
+      const s = this._buildSlot(0);
+      s.addEventListener("click", () => this._tapInvSlot(i));
+      this.els.invgrid.appendChild(s);
+      this.invSlots.push(s);
+    }
+
+    // Touch buttons for bag / craft / eat.
+    // (Input.js deliberately does NOT touch these — UI owns its own panels.)
+    const tap = (id, fn) => {
+      const el = $(id);
+      if (el) el.addEventListener("pointerdown", (e) => { e.preventDefault(); fn(); });
+    };
+    tap("t-bag",   () => this.toggleInventoryPanel());
+    tap("t-craft", () => this.toggleCraftPanel());
+    tap("t-eat",   () => this.onEat && this.onEat());
+    tap("t-drop",  () => this.onDrop && this.onDrop());
+  },
+
+  // ---------- name & room ----------
+  getName() { return (this.els.name.value || "").trim() || "Steve"; },
+  getRoom() { return (this.els.room.value || "").trim().toUpperCase(); },
+
+  // ---------- menu / screens ----------
+  setStatus(text, isError) {
+    this.els.status.textContent = text || "";
+    this.els.status.style.color = isError ? "#ff7b72" : "#ffd23e";
+  },
+  setRoomInfo(text) { this.els.roominfo.textContent = text || ""; },
+
+  showGame() {
+    this.els.menu.classList.add("hidden");
+    this.els.hud.classList.remove("hidden");
+    if (typeof Input !== "undefined" && Input.isTouch) {
+      this.els.touch.classList.remove("hidden");
+    }
+  },
+
+  // BUG FIX: the old version ignored `ms`, so pop-up messages
+  // ("Crafted X!" etc.) stayed on screen forever. Now they hide again.
+  showMessage(text, ms) {
+    this.els.msg.textContent = text;
+    this.els.msg.classList.remove("hidden");
+    clearTimeout(this._msgTimer);
+    this._msgTimer = setTimeout(() => this.hideMessage(), ms || 2500);
+  },
+  hideMessage() {
+    clearTimeout(this._msgTimer);
+    this.els.msg.classList.add("hidden");
+  },
+
+  // ---------- bars ----------
+  setHp(hp, max) {
+    const ratio = Math.max(0, Math.min(1, hp / (max || CONFIG.MAX_HP)));
+    this.els.hpfill.style.width = (ratio * 100) + "%";
+    this.els.hptext.textContent = "❤ " + Math.max(0, Math.ceil(hp));
+  },
+  setHunger(hunger, max) {
+    const ratio = Math.max(0, Math.min(1, hunger / (max || CONFIG.HUNGER_MAX || 100)));
+    this.els.hungerfill.style.width = (ratio * 100) + "%";
+    this.els.hugertext.textContent = "🍗 " + Math.max(0, Math.ceil(hunger));
+  },
+
+  // ---------- hotbar & inventory ----------
+
+  // slots = ARRAY of CONFIG.HOTBAR_SIZE entries: null | {id, count}.
+  // Called whenever main.js wants the hotbar fully refreshed.
+  updateHotbar(slots, selectedIdx) {
+    this.selectedIdx = selectedIdx || 0;
+    this.hotbarSlots.forEach((el, i) => {
+      el.classList.toggle("selected", i === this.selectedIdx);
+    });
+    this.refreshInventory(slots);
+  },
+
+  // Called when inventory CONTENTS changed (loot, eating, crafting, swapping).
+  // Keeps hotbar, the open inventory grid and the craft list in sync.
+  refreshInventory(slots) {
+    slots = slots || [];
+    this.hotbarSlots.forEach((el, i) => this._renderSlot(el, slots[i] || null));
+    if (this.isInventoryOpen()) {
+      this.invSlots.forEach((el, i) => this._renderSlot(el, slots[i] || null));
+    }
+    if (this.isCraftOpen()) this._renderCraft(slots);
+  },
+
+  // One slot box: emoji icon for items, colored square for blocks.
+  _renderSlot(el, entry) {
+    // wipe icon/swatch/count but keep the little number label
+    el.querySelectorAll(".icon,.swatch2,.count").forEach((n) => n.remove());
+    if (!entry || !entry.count) {
+      el.classList.add("empty");
+      return;
+    }
+    el.classList.remove("empty");
+
+    const it = this._itemOf(entry.id);
+    if (it.icon) {
+      const s = document.createElement("span");
+      s.className = "icon";
+      s.textContent = it.icon;
+      el.appendChild(s);
+    } else {
+      const sw = document.createElement("div");
+      sw.className = "swatch2";
+      sw.style.background = it.color || "#999";
+      el.appendChild(sw);
+    }
+    if (entry.count > 1) {
+      const c = document.createElement("span");
+      c.className = "count";
+      c.textContent = entry.count;
+      el.appendChild(c);
+    }
+  },
+
+  _buildSlot(keyLabel) {
+    const el = document.createElement("div");
+    el.className = "slot";
+    if (keyLabel) {
+      const k = document.createElement("span");
+      k.className = "key";
+      k.textContent = String(keyLabel);
+      el.appendChild(k);
+    }
+    return el;
+  },
+
+  // Unified icon lookup: items.js gives us {name, icon, color, kind}.
+  // Fallback keeps old block-only worlds working.
+  _itemOf(id) {
+    if (typeof itemOf === "function") return itemOf(id);
+    const def = blockDef(id);
+    return { name: def.name || "?", icon: null, color: def.color || "#999", kind: "block" };
+  },
+
+  _countOf(slots, id) {
+    if (typeof invCount === "function") return invCount(slots, id);
+    let n = 0;
+    for (const s of slots) if (s && s.id === id) n += s.count || 0;
+    return n;
+  },
+
+  // ---------- inventory panel (tap two slots to swap) ----------
+
+  toggleInventoryPanel() {
+    const p = this.els.invpanel;
+    const opening = p.classList.contains("hidden");
+    p.classList.toggle("hidden");
+    if (opening) {
+      this._invSel = null;
+      this._markInvSel();
+    }
+  },
+  isInventoryOpen() { return !this.els.invpanel.classList.contains("hidden"); },
+
+  _tapInvSlot(i) {
+    if (this._invSel === null) {
+      this._invSel = i;                    // first tap: highlight
+    } else {
+      const a = this._invSel;
+      this._invSel = null;                 // second tap: swap!
+      if (a !== i && this.onSlotSwap) this.onSlotSwap(a, i);
+    }
+    this._markInvSel();
+  },
+  _markInvSel() {
+    this.invSlots.forEach((el, i) => el.classList.toggle("selected", this._invSel === i));
+  },
+
+  // ---------- crafting panel ----------
+
+  toggleCraftPanel() {
+    const p = this.els.craftpanel;
+    const opening = p.classList.contains("hidden");
+    p.classList.toggle("hidden");
+    if (opening) this._renderCraft();
+  },
+  isCraftOpen() { return !this.els.craftpanel.classList.contains("hidden"); },
+
+  // Reads the RECIPES global from items.js. Greyed-out rows = can't craft yet.
+  _renderCraft(slots) {
+    const list = this.els.craftlist;
+    list.innerHTML = "";
+    const recipes = (typeof RECIPES !== "undefined" && RECIPES) || [];
+    slots = slots || (typeof Game !== "undefined" && Game.inventory) || [];
+
+    if (!recipes.length) {
+      const p = document.createElement("p");
+      p.className = "panelhint";
+      p.textContent = "No recipes yet.";
+      list.appendChild(p);
+      return;
+    }
+
+    recipes.forEach((recipe, idx) => {
+      const out = recipe.out || {};
+      const odef = this._itemOf(out.id);
+      const can = (recipe.in || []).every((ing) => this._countOf(slots, ing.id) >= ing.count);
+
+      const row = document.createElement("div");
+      row.className = "recipe" + (can ? "" : " disabled");
+
+      const icon = document.createElement("span");
+      icon.className = "ricon";
+      if (odef.icon) {
+        icon.textContent = odef.icon;
+      } else {
+        icon.classList.add("rswatch");
+        icon.style.background = odef.color || "#999";
+      }
+
+      const name = document.createElement("span");
+      name.className = "rname";
+      name.textContent = odef.name + (out.count > 1 ? " ×" + out.count : "");
+
+      const needs = document.createElement("span");
+      needs.className = "rin";
+      needs.textContent = (recipe.in || [])
+        .map((ing) => this._countOf(slots, ing.id) + "/" + ing.count + " " + this._itemOf(ing.id).name)
+        .join("  ·  ");
+
+      row.appendChild(icon);
+      row.appendChild(name);
+      row.appendChild(needs);
+      row.addEventListener("click", () => { if (can && this.onCraft) this.onCraft(idx); });
+      list.appendChild(row);
+    });
+  },
+};
