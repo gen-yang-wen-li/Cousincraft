@@ -521,6 +521,15 @@ check("load clears leftover mobs & drops",
       Game.mobs.length === 0 && Game.drops.length === 0);
 memStore[SAVE_KEY] = "{definitely not json!!";
 check("corrupt save reads as 'no save', never crashes", readSave() === null);
+// solo terrain changes MUST be recorded or saves lose every mined block
+// (user-reported bug: sharedSet used Game.isHost which is false in solo)
+Game.net = null;
+const rex = Math.round(p.x) + 3, rey = Math.round(p.y) - 2;
+sharedSet(rex, rey, BLOCKS_IDS.STONE);
+check("solo play records terrain edits for saving",
+      Game.world.edits.some((e) => e.x === rex && e.y === rey && e.id === BLOCKS_IDS.STONE));
+Game.world.set(rex, rey, BLOCKS_IDS.AIR, false);   // clean up the block itself
+
 // v2: multiplayer saves TOO — the file carries the world + your backpack
 Game.net = { isHost: true, conns: new Map() };
 delete memStore[SAVE_KEY];
