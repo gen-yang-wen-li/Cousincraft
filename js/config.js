@@ -5,7 +5,7 @@
 
 const CONFIG = {
   // ---- rendering ----
-  TILE: 16,               // pixel size of one tile
+  TILE: 24,               // pixel size of one tile (was 16 — zoomed in!)
 
   // ---- world ----
   WORLD_W: 400,           // world width in tiles
