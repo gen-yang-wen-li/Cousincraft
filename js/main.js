@@ -73,8 +73,8 @@ window.addEventListener("load", () => {
   UI.onSlotSwap  = (a, b)  => swapSlots(a, b);
   UI.onAttack    = ()      => attackWith(nearestTarget(CONFIG.ATTACK_RANGE));
   UI.onDrop      = ()      => dropSelected();   // 📤 toss item onto the ground
-  UI.onSave      = ()      => saveWorld();      // 💾 write this solo world to localStorage
-  UI.onLoad      = ()      => loadWorld();      // 📂 restore the last save
+  UI.onSave      = ()      => saveWorld();               // 💾 download the world as a file
+  UI.onLoadData  = (text)  => loadWorldFromText(text);   // 📂 a save file was picked
 
   requestAnimationFrame(loop);
 });
@@ -127,28 +127,52 @@ function startSolo(name) {
 const SAVE_KEY = "cousincraft-save";
 
 function saveWorld() {
-  if (Game.net) {
-    UI.showMessage("Worlds can only be saved in solo mode!", 2500);
-    return;
-  }
   const p = Game.player;
   const data = {
-    v: 1,
+    v: 2,
     date: Date.now(),
+    mode: Game.net ? (Game.net.isHost ? "host" : "join") : "solo",
     seed: Game.world.seed,
     edits: Game.world.edits,            // [{x, y, id}, ...] terrain changes
     player: { x: p.x, y: p.y, hp: p.hp },
     hunger: Game.hunger,
-    inventory: Game.inventory,          // [{id, count} | null, ...]
+    inventory: Game.inventory,          // [{id, count} | null, ...] — even in multiplayer!
     selfBlocks: selfBlockList(),        // your platform blocks too!
   };
+  const json = JSON.stringify(data);
+
+  // 1) quiet backup in this browser's storage (handy on THIS device)
+  try { localStorage.setItem(SAVE_KEY, json); } catch (err) { /* full — fine */ }
+
+  // 2) THE save: download it as a file. Works on phones too — the file
+  //    lands in your Downloads and can be moved to any device.
   try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify(data));
-    UI.showMessage("💾 World saved!", 1500);
-    if (UI.refreshSaveSlot) UI.refreshSaveSlot(); // keep the menu button fresh
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "cousincraft-save-" + new Date(data.date).toISOString().slice(0, 10) + ".json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    UI.showMessage("💾 World saved — check your Downloads!", 2000);
   } catch (err) {
-    UI.showMessage("Could not save — browser storage is full?", 2500);
+    // no Blob/download here (old browser or test harness) — the backup above still counts
+    UI.showMessage("💾 World saved in this browser!", 2000);
   }
+}
+
+/* The menu's file picker hands us raw file text — parse + validate it,
+ * then hand it to loadWorld. Old v1 saves still load fine. */
+function loadWorldFromText(text) {
+  let data = null;
+  try { data = JSON.parse(text); } catch (err) { data = null; }
+  if (!data || !(data.v === 1 || data.v === 2) || typeof data.seed !== "number") {
+    UI.showMessage("That file isn't a Cousincraft save!", 2500);
+    return;
+  }
+  loadWorld(data);
 }
 
 /* Read + validate the save slot. Returns null when empty or corrupt,
@@ -159,13 +183,13 @@ function readSave() {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return null;
     const data = JSON.parse(raw);
-    if (!data || data.v !== 1 || typeof data.seed !== "number") return null;
+    if (!data || !(data.v === 1 || data.v === 2) || typeof data.seed !== "number") return null;
     return data;
   } catch (err) { return null; }
 }
 
-function loadWorld() {
-  const data = readSave();
+function loadWorld(data) {
+  if (!data) data = readSave();   // no argument = the browser's backup slot
   if (!data) {
     UI.showMessage("No saved world found yet!", 2000);
     return;
@@ -310,7 +334,9 @@ function handleNetMessage(msg, conn) {
     switch (msg.t) {
       case "welcome":
         makeWorldAndPlayer(msg.seed, Game.net.myName);
-        for (const e of msg.edits) Game.world.applyRemoteEdit(e);
+        // recorded=true: joiners keep the full edit list too, so THEY can
+        // export the whole world (save files work in every mode!)
+        for (const e of msg.edits) Game.world.set(e.x, e.y, e.id, true);
         for (const s of msg.self || []) setRemoteSelf(s.id, s.blocks);
         Game.state = "playing";
         UI.showGame();
@@ -333,7 +359,8 @@ function handleNetMessage(msg, conn) {
         break;
       }
       case "edit":
-        Game.world.applyRemoteEdit(msg);
+        // recorded=true so a joiner's save file includes every change
+        Game.world.set(msg.x, msg.y, msg.id, true);
         break;
       case "self":
         setRemoteSelf(msg.id, msg.blocks);
@@ -393,7 +420,11 @@ function deleteRemote(id) {
 
 /* Block change that must be shared with everyone */
 function sharedSet(x, y, id) {
-  Game.world.set(x, y, id, Game.isHost);
+  // Record the edit whenever the WORLD lives on this machine: solo play
+  // AND hosting. (Joiners record via the {t:'edit'} messages instead —
+  // see the welcome/edit handlers.) Without this, solo saves would lose
+  // every mined/placed block!
+  Game.world.set(x, y, id, !Game.net || Game.net.isHost);
   if (!Game.net) return;
   const msg = { t: "edit", x, y, id };
   if (Game.net.isHost) Game.net.broadcast(msg);

@@ -247,3 +247,22 @@ button.big:disabled { background: #555; cursor: wait; }
 #t-craft { left: 72px; }
 #t-eat   { left: 144px; }
 #t-drop  { left: 216px; }
+
+/* ---------- save / load (file-based) ---------- */
+/* the real file picker is invisible; the big menu button clicks it */
+.hiddenfile { display: none; }
+
+/* 💾 button in the HUD — works with a finger too. #hud has
+   pointer-events:none, so the button opts back in. */
+.savebtn {
+  position: absolute; top: 48px; right: 12px;
+  pointer-events: auto;
+  font-size: 18px;
+  background: rgba(0,0,0,.45);
+  border: 1px solid rgba(255,255,255,.25);
+  border-radius: 10px;
+  padding: 6px 10px;
+  cursor: pointer;
+  color: #fff;
+}
+.savebtn:active { background: rgba(255,255,255,.2); }

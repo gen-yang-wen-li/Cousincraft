@@ -521,10 +521,12 @@ check("load clears leftover mobs & drops",
       Game.mobs.length === 0 && Game.drops.length === 0);
 memStore[SAVE_KEY] = "{definitely not json!!";
 check("corrupt save reads as 'no save', never crashes", readSave() === null);
+// v2: multiplayer saves TOO — the file carries the world + your backpack
 Game.net = { isHost: true, conns: new Map() };
 delete memStore[SAVE_KEY];
 saveWorld();
-check("multiplayer refuses to save", memStore[SAVE_KEY] === undefined);
+const mpSave = memStore[SAVE_KEY] ? JSON.parse(memStore[SAVE_KEY]) : null;
+check("multiplayer saves too (mode field = host)", mpSave !== null && mpSave.mode === "host" && mpSave.v === 2);
 Game.net = null;
 
 console.log(failures === 0 ? "\\nALL TESTS PASSED" : "\\n" + failures + " TEST(S) FAILED");

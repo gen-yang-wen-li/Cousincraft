@@ -111,15 +111,18 @@ or before they time out and vanish. Then find a quiet spot and eat.
 - **Inventory**: press `E` — tap one slot, then another, to swap them.
   Everything starts **empty**: mine and craft to fill it up.
 
-### 💾 Saving & loading (solo worlds)
+### 💾 Saving & loading (every mode, phones included)
 
-- Press **`P`** in a solo world to save it — terrain edits, your position,
-  health, hunger, backpack, even your platform blocks. Saves live in the
-  browser's storage (`localStorage`), one slot.
-- The main menu then shows **📂 Load saved world** (with the save date).
-  Press it to pick up exactly where you left off.
-- **Multiplayer worlds can't be saved**: the host machine *is* the world,
-  and everyone's backpack lives on their own device. Solo only, for now.
+- Press **`P`** (or tap the **💾** button) to save — the game **downloads a
+  file** (`cousincraft-save-<date>.json`) holding the world seed, every
+  terrain change, your position, health, hunger, your **whole backpack**,
+  and your platform blocks. It also keeps a quiet backup in the browser.
+- Works in **solo, host AND join** modes — and on phones/tablets, where
+  there's no `P` key (the 💾 button is always in the HUD).
+- To load: menu → **📂 Load world from file** → pick the save. It rebuilds
+  the world exactly and starts as a **solo** world; in multiplayer, friends
+  just re-join with a fresh room code.
+- The file is plain JSON — copy it to another device, or to a friend.
 
 ### 🆙 Climbing with platform blocks
 
