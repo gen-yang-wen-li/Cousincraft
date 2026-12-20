@@ -130,9 +130,13 @@ or before they time out and vanish. Then find a quiet spot and eat.
 - Works in **solo, host AND join** modes — and on phones/tablets, where
   there's no `P` key (the 💾 button is always in the HUD).
 - To load: menu → **📂 Load world from file** → pick the save. It rebuilds
-  the world exactly and starts as a **solo** world; in multiplayer, friends
-  just re-join with a fresh room code.
+  the world exactly. **No room code typed?** You play **solo**. **Room code
+  typed first?** The loaded world is **hosted in that room** — friends join
+  with the same code and see your world.
 - The file is plain JSON — copy it to another device, or to a friend.
+- ⚠️ Saves from **before torches existed** may mix up tools, since item ids
+  shifted by 10 when the torch took id 10. Re-craft your tools after loading
+  an old world.
 
 ### 💡 Light & dark caves
 
