@@ -129,6 +129,16 @@ or before they time out and vanish. Then find a quiet spot and eat.
   just re-join with a fresh room code.
 - The file is plain JSON — copy it to another device, or to a friend.
 
+### 💡 Light & dark caves
+
+- The world has a **light map**: sunlight and open air are bright, but deep
+  underground light fades tile by tile — caves and sealed rooms go properly
+  **dark**, and you can barely make out mobs as faint silhouettes.
+- Light is computed **on your device only** (each player sees their own
+  light) — no extra network traffic, same as everything visual.
+- The knobs live in `js/config.js`: `LIGHT_RANGE`, `LIGHT_STEP_AIR`,
+  `LIGHT_STEP_SOLID`, `LIGHT_MIN`. Want longer cave vision? Raise them.
+
 ### 🆙 Climbing with platform blocks
 
 While in **🧱 place mode** (or with right-click on desktop), aim at the

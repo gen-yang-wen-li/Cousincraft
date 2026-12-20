@@ -148,6 +148,20 @@ const Renderer = {
     ctx.fillRect(0, 0, this.viewW, this.viewH);
   },
 
+  // ---------- lighting ----------
+
+  /* Brightness (0..1) of one tile, from the LOCAL light map that main.js
+   * keeps in Game.lightMap (computed by js/lighting.js — caves are dark,
+   * sunlight areas are bright). If the map isn't there yet (old saves,
+   * test harnesses) everything stays fully lit — the renderer must NEVER
+   * black out the whole world just because the map is missing. */
+  lightAt(game, tx, ty) {
+    const lm = game.lightMap;
+    if (!lm) return 1;
+    const b = lm.get(tx + "," + ty);
+    return b === undefined ? 0 : b;   // in the map but unlit = pitch black
+  },
+
   // ---------- world tiles (viewport-culled) ----------
 
   _drawTiles(ctx, game, ox, oy) {
@@ -170,6 +184,13 @@ const Renderer = {
         // Two-tone checkerboard = a cheap, retro "texture".
         ctx.fillStyle = ((x + y) & 1) ? def.color : def.shade;
         ctx.fillRect(x * TILE - ox, py, TILE, TILE);
+        // Light map: dim the tile by how much light reaches it. Deep in
+        // a cave this fades to near-black; in daylight it's a no-op.
+        const dim = 1 - this.lightAt(game, x, y);
+        if (dim > 0.02) {
+          ctx.fillStyle = 'rgba(0,0,0,' + dim.toFixed(2) + ')';
+          ctx.fillRect(x * TILE - ox, py, TILE, TILE);
+        }
       }
     }
   },
@@ -249,6 +270,8 @@ const Renderer = {
     if (!drops) return;               // drops array may not exist yet
 
     for (const d of drops) {
+      // Dim drops in dark places too (faint silhouette, never invisible).
+      ctx.globalAlpha = 0.25 + 0.75 * this.lightAt(game, Math.floor(d.x), Math.floor(d.y));
       const w = (d.w || 0.5) * TILE;
       const h = (d.h || 0.5) * TILE;
       // gentle bobbing so drops catch the eye
@@ -309,6 +332,7 @@ const Renderer = {
         ctx.fillText(d.count, px + w - 4, py + h - 3);
       }
     }
+    ctx.globalAlpha = 1;   // undo the per-drop dimming
   },
 
   // ---------- mobs (slimes) ----------
@@ -328,6 +352,9 @@ const Renderer = {
       // viewport cull, same trick as tiles (+1 tile margin)
       if (px > this.viewW || px + w < 0) continue;
       if (py > this.viewH || py + h < 0) continue;
+
+      // Dim mobs in dark caves (faint silhouette, never invisible).
+      ctx.globalAlpha = 0.25 + 0.75 * this.lightAt(game, Math.floor(m.x), Math.floor(m.y));
 
       // ---- body art: one style per mob type ----
       // Colors/sizes come from MOB_TYPES (js/mobs.js). Unknown types
@@ -418,6 +445,7 @@ const Renderer = {
         ctx.fillRect(px, py - 6, w * ratio, 3);
       }
     }
+    ctx.globalAlpha = 1;   // undo the per-mob dimming
   },
 
   // ---------- players ----------
@@ -427,19 +455,23 @@ const Renderer = {
     const p = game.player;
 
     // Your own player (no floating name — the HUD already shows it).
+    // You are ALWAYS fully visible: the light map floods from your tile.
     if (p && !p.dead) {
       this._drawOne(ctx, p.x * TILE - ox, p.y * TILE - oy,
                     p.w * TILE, p.h * TILE, p.color || '#4a90d9', p.dir, null, p.hp);
     }
 
     // Everyone else (positions already interpolated by main.js).
+    // Remote players dim in the dark like everything else.
     if (game.remotePlayers) {
       for (const r of game.remotePlayers) {
         if (r.hp !== undefined && r.hp <= 0) continue; // dead — skip
+        ctx.globalAlpha = 0.25 + 0.75 * this.lightAt(game, Math.floor(r.x), Math.floor(r.y));
         this._drawOne(ctx, r.x * TILE - ox, r.y * TILE - oy,
                       CONFIG.PLAYER_W * TILE, CONFIG.PLAYER_H * TILE,
                       r.color || '#8e44ad', r.dir || 1, r.name, r.hp);
       }
+      ctx.globalAlpha = 1;   // undo the dimming
     }
   },
 
