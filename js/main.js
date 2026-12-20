@@ -189,10 +189,11 @@ function loadWorld() {
   }
   Game.hunger = Math.max(0, Math.min(CONFIG.HUNGER_MAX, data.hunger || 0));
 
-  // validate inventory slots — only {id, count} pairs survive
+  // validate inventory slots — only sane {id, count} pairs survive
   if (Array.isArray(data.inventory)) {
     Game.inventory = data.inventory.slice(0, CONFIG.HOTBAR_SIZE).map((s) =>
-      (s && typeof s.id === "number" && typeof s.count === "number") ? s : null);
+      (s && typeof s.id === "number" && s.id > 0 &&
+       typeof s.count === "number" && s.count > 0) ? s : null);
     while (Game.inventory.length < CONFIG.HOTBAR_SIZE) Game.inventory.push(null);
   }
 
@@ -200,6 +201,15 @@ function loadWorld() {
   for (const s of (data.selfBlocks || [])) {
     if (Array.isArray(s) && s.length === 3) Game.selfBlocks.set(s[0] + "," + s[1], s[2]);
   }
+
+  // fresh session: no mobs/drops/death ghosts left over from before the load
+  Game.mobs = [];
+  Game.drops = [];
+  Game.pickedDrops = {};
+  Game.goneDropIds = [];
+  Game.deathTimer = 0;
+  Game.hurtCooldown = 0;
+  Game.attackCooldown = 0;
 
   Game.state = "playing";
   UI.showGame();

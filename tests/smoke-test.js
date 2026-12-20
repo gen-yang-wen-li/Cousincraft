@@ -485,6 +485,48 @@ check("zombie walks up a 1-tile step (auto step-up)",
 Game.mobs = [];
 Game.hurtCooldown = 0;
 
+// --- save / load (solo worlds, localStorage) ---
+// tiny localStorage stub — browsers have the real one
+const memStore = {};
+globalThis.localStorage = {
+  getItem: (k) => (k in memStore ? memStore[k] : null),
+  setItem: (k, v) => { memStore[k] = String(v); },
+  removeItem: (k) => { delete memStore[k]; },
+};
+Game.net = null;
+const savedSeed = Game.world.seed;
+const svx = Math.round(p.x) + 4, svy = Math.round(p.y) + 3;
+Game.world.set(svx, svy, BLOCKS_IDS.STONE, true);        // a RECORDED edit
+invAdd(Game.inventory, ITEMS_IDS.BEEF, 3);
+Game.player.hp = 77;
+Game.hunger = 42;
+Game.selfBlocks.set("1,2", BLOCKS_IDS.STONE);            // a platform block
+Game.mobs.push(makeMob(makeEntityId("m"), "slime", 5, 5)); // ghost to be cleared
+saveWorld();
+check("save written to storage", typeof memStore[SAVE_KEY] === "string");
+// scramble everything, then load it back
+Game.world.set(svx, svy, BLOCKS_IDS.AIR, true);
+Game.inventory = new Array(CONFIG.HOTBAR_SIZE).fill(null);
+Game.player.hp = CONFIG.MAX_HP;
+Game.hunger = CONFIG.HUNGER_MAX;
+Game.selfBlocks.clear();
+loadWorld();
+check("load restores seed, edits, hp, hunger, inventory & platform blocks",
+      Game.world.seed === savedSeed &&
+      Game.world.get(svx, svy) === BLOCKS_IDS.STONE &&
+      Game.player.hp === 77 && Game.hunger === 42 &&
+      invCount(Game.inventory, ITEMS_IDS.BEEF) === 3 &&
+      Game.selfBlocks.get("1,2") === BLOCKS_IDS.STONE);
+check("load clears leftover mobs & drops",
+      Game.mobs.length === 0 && Game.drops.length === 0);
+memStore[SAVE_KEY] = "{definitely not json!!";
+check("corrupt save reads as 'no save', never crashes", readSave() === null);
+Game.net = { isHost: true, conns: new Map() };
+delete memStore[SAVE_KEY];
+saveWorld();
+check("multiplayer refuses to save", memStore[SAVE_KEY] === undefined);
+Game.net = null;
+
 console.log(failures === 0 ? "\\nALL TESTS PASSED" : "\\n" + failures + " TEST(S) FAILED");
 globalThis.__failures = failures;
 `;
