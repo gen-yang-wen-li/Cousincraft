@@ -58,7 +58,7 @@ global.requestAnimationFrame = (cb) => { rafCb = cb; };
 /* ---------- game scripts, in index.html load order ---------- */
 
 const files = ["config.js", "blocks.js", "items.js", "worldgen.js", "world.js",
-               "player.js", "mobs.js", "input.js", "renderer.js", "ui.js",
+               "player.js", "mobs.js", "lighting.js", "input.js", "renderer.js", "ui.js",
                "net.js", "main.js"];
 const gameSrc = files
   .map((f) => fs.readFileSync(path.join(root, "js", f), "utf8"))

@@ -1,8 +1,8 @@
 /* ============================================================
  * items.js — everything that isn't a block: tools, food, loot.
  *
- * Blocks live in blocks.js with ids 0–9. Items start at id 10
- * so they can share ONE inventory system.
+ * Blocks live in blocks.js with ids 0–10 (torch = 10). Items start
+ * at id 20 so they can share ONE inventory system.
  *
  * WANT TO ADD A NEW ITEM? Add a line to ITEMS below and (maybe)
  * a recipe to RECIPES. That's it!
@@ -17,17 +17,17 @@
  * ============================================================ */
 
 const ITEMS = [
-  { id: 10, key: "wood_pickaxe",  name: "Wooden Pickaxe", icon: "⛏️", kind: "tool", speed: 2, dmg: 8 },
-  { id: 11, key: "stone_pickaxe", name: "Stone Pickaxe",  icon: "⛏️", kind: "tool", speed: 3, dmg: 8 },
-  { id: 12, key: "iron_pickaxe",  name: "Iron Pickaxe",   icon: "⛏️", kind: "tool", speed: 5, dmg: 10 },
-  { id: 13, key: "wood_sword",    name: "Wooden Sword",   icon: "🗡️", kind: "sword", dmg: 18 },
-  { id: 14, key: "iron_sword",    name: "Iron Sword",     icon: "🗡️", kind: "sword", dmg: 28 },
-  { id: 15, key: "apple",         name: "Apple",          icon: "🍎", kind: "food", food: { hunger: 25, hp: 10 } },
-  { id: 16, key: "bandage",       name: "Bandage",        icon: "🩹", kind: "food", food: { hunger: 5,  hp: 40 } },
-  { id: 17, key: "goo",           name: "Slime Goo",      icon: "🟢", kind: "material" },
-  { id: 18, key: "rotten_flesh",  name: "Rotten Flesh",   icon: "🤢", kind: "food", food: { hunger: -10, hp: 5 } },
-  { id: 19, key: "raw_chicken",   name: "Raw Chicken",    icon: "🍗", kind: "food", food: { hunger: 15, hp: 2 } },
-  { id: 20, key: "beef",          name: "Beef",           icon: "🥩", kind: "food", food: { hunger: 30, hp: 5 } },
+  { id: 20, key: "wood_pickaxe",  name: "Wooden Pickaxe", icon: "⛏️", kind: "tool", speed: 2, dmg: 8 },
+  { id: 21, key: "stone_pickaxe", name: "Stone Pickaxe",  icon: "⛏️", kind: "tool", speed: 3, dmg: 8 },
+  { id: 22, key: "iron_pickaxe",  name: "Iron Pickaxe",   icon: "⛏️", kind: "tool", speed: 5, dmg: 10 },
+  { id: 23, key: "wood_sword",    name: "Wooden Sword",   icon: "🗡️", kind: "sword", dmg: 18 },
+  { id: 24, key: "iron_sword",    name: "Iron Sword",     icon: "🗡️", kind: "sword", dmg: 28 },
+  { id: 25, key: "apple",         name: "Apple",          icon: "🍎", kind: "food", food: { hunger: 25, hp: 10 } },
+  { id: 26, key: "bandage",       name: "Bandage",        icon: "🩹", kind: "food", food: { hunger: 5,  hp: 40 } },
+  { id: 27, key: "goo",           name: "Slime Goo",      icon: "🟢", kind: "material" },
+  { id: 28, key: "rotten_flesh",  name: "Rotten Flesh",   icon: "🤢", kind: "food", food: { hunger: -10, hp: 5 } },
+  { id: 29, key: "raw_chicken",   name: "Raw Chicken",    icon: "🍗", kind: "food", food: { hunger: 15, hp: 2 } },
+  { id: 30, key: "beef",          name: "Beef",           icon: "🥩", kind: "food", food: { hunger: 30, hp: 5 } },
 ];
 
 /* Named id lookup: ITEMS_IDS.IRON_SWORD === 14 */
@@ -66,6 +66,8 @@ const RECIPES = [
     in:  [{ id: BLOCKS_IDS.IRON, count: 2 }, { id: BLOCKS_IDS.WOOD, count: 1 }] },
   { out: { id: ITEMS_IDS.BANDAGE,       count: 1 },
     in:  [{ id: ITEMS_IDS.GOO, count: 2 }] },
+  { out: { id: BLOCKS_IDS.TORCH,        count: 2 },
+    in:  [{ id: BLOCKS_IDS.COAL, count: 1 }, { id: BLOCKS_IDS.WOOD, count: 1 }] },
 ];
 
 /* ---------------- inventory helpers ----------------

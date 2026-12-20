@@ -52,6 +52,13 @@ const CONFIG = {
   DROP_MAX: 40,           // max drops in the world at once
   DROP_THROW_VX: 5,       // horizontal speed when you toss an item by hand
 
+  // ---- light (see lighting.js) ----
+  LIGHT_RANGE: 14,        // how far light travels from the player (tiles)
+  LIGHT_STEP_AIR: 0.09,   // brightness lost per AIR tile travelled
+  LIGHT_STEP_SOLID: 0.3,  // brightness lost per SOLID block (walls eat light!)
+  LIGHT_MIN: 0.06,        // below this it's pitch black
+  LIGHT_NIGHT_SUN: 0.15,  // leftover "moonlight" at midnight — the sun's reach shrinks at night
+
   // ---- multiplayer (PeerJS) ----
   // PeerJS connects to its FREE public matchmaking server for handshakes.
   // We never run a game server — all game data goes peer-to-peer.

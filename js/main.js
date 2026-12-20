@@ -44,12 +44,19 @@ const Game = {
   // and lifting you onto one is how you climb. "x,y" string → block id.
   selfBlocks: new Map(),
   remoteSelf: {},         // playerId → Map("x,y" → block id), for rendering
+
+  // Light: "x,y" → brightness 0..1, recomputed every frame (lighting.js).
+  // The renderer dims everything by it; tiles missing from the map are
+  // pitch black. Client-local — never sent over the network.
+  lightMap: new Map(),
 };
 
 let canvas;
 let lastTime = 0, accumulator = 0;
 let netTimer = 0;
 let hotbarCacheKey = "";
+let lightTimer = 0;        // lighting recomputes ~10×/s, NOT every physics step
+let lightCacheKey = "";    // what the last lightMap was computed for
 
 const STEP = 1 / 60;   // fixed physics step
 
@@ -471,8 +478,9 @@ function updateInteraction(dt) {
     const { tx, ty } = screenToTile(place.sx, place.sy);
     const slot = Game.inventory[Game.selectedIdx];
     const id = slot ? slot.id : null;
-    // id < 10 means it's a BLOCK — items (tools/food) can't be placed
-    if (id != null && id < 10
+    // A real BLOCK (listed in BLOCKS, not air) can be placed —
+    // items (tools/food) can't. Torch (id 10) counts as a block!
+    if (id != null && id !== BLOCKS_IDS.AIR && BLOCKS[id]
         && inReach(tx, ty)
         && Game.world.get(tx, ty) === BLOCKS_IDS.AIR) {
 
@@ -483,8 +491,8 @@ function updateInteraction(dt) {
         tx < p.x + p.w && tx + 1 > p.x &&
         ty < p.y + p.h && ty + 1 > p.y + p.h / 2;
 
-      if (overlapsLowerHalf) {
-        placeSelfBlock(tx, ty, id);
+      if (overlapsLowerHalf && blockIsSolid(id)) {
+        placeSelfBlock(tx, ty, id);   // only SOLID blocks lift you; a torch just gets placed
       } else if (!blockOverlapsPlayer(tx, ty)) {
         consumeSelected(1);
         sharedSet(tx, ty, id);
@@ -897,6 +905,29 @@ function update(dt) {
 
   // day/night (cosmetic, independent per client)
   Game.dayT = (Date.now() / 1000 / CONFIG.DAY_LENGTH) % 1;
+
+  // Light floods from the sun, torches and the player (lighting.js).
+  // It is NOT recomputed every physics step — only ~10×/s, and only
+  // when something relevant changed (player tile, camera half-tile,
+  // sun level, world edits). Recomputing at 60 Hz LAGS.
+  lightTimer -= dt;
+  if (lightTimer <= 0) {
+    lightTimer = 0.1;
+    const px = Math.round(p.centerX()), py = Math.round(p.centerY());
+    const key = px + "," + py + ","
+      + Math.round(Game.camera.x * 2) + "," + Math.round(Game.camera.y * 2) + ","
+      + Math.round(sunlightPower(Game.dayT) * 32) + ","
+      + Game.world.edits.length;
+    if (key !== lightCacheKey) {
+      lightCacheKey = key;
+      Game.lightMap = computeLightMap(
+        Game.world, px, py,
+        Game.camera.x - 2, Game.camera.y - 2,
+        Game.camera.x + canvas.clientWidth / CONFIG.TILE + 2,
+        Game.camera.y + canvas.clientHeight / CONFIG.TILE + 2,
+        Game.dayT);
+    }
+  }
 
   if (Game.miningCooldown > 0) Game.miningCooldown -= dt;
 

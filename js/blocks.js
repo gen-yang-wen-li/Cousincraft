@@ -13,6 +13,7 @@
  *   solid     - can players stand on / walk through?
  *   hardness  - seconds to mine (Infinity = unbreakable)
  *   drop      - block id given to the player when mined (null = nothing)
+ *   light     - (optional) 1 = this block GLOWS (see lighting.js)
  * ============================================================ */
 
 const BLOCKS = [
@@ -26,6 +27,9 @@ const BLOCKS = [
   { id: 7,  key: "iron",    name: "Iron Ore", color: "#a0785a",     shade: "#947053",     solid: true,  hardness: 1.5,      drop: 7 },
   { id: 8,  key: "sand",    name: "Sand",     color: "#e0d29b",     shade: "#d6c891",     solid: true,  hardness: 0.3,      drop: 8 },
   { id: 9,  key: "bedrock", name: "Bedrock",  color: "#1a1a1a",     shade: "#141414",     solid: true,  hardness: Infinity, drop: null },
+  // TORCH: a light source! solid=false (you walk through it) and
+  // light=1 means lighting.js seeds full brightness around it.
+  { id: 10, key: "torch",   name: "Torch",    color: "#ffb340",     shade: "#e09020",     solid: false, hardness: 0.1,      drop: 10,     light: 1 },
 ];
 
 /* Named id lookup so other files never hard-code numbers: BLOCKS_IDS.STONE === 3 */
