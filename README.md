@@ -271,3 +271,6 @@ the old "clients couldn't hurt mobs" bug.
    Skipping any box is how every bug on this page was born.
 
 Have fun breaking things — that's how you learn! 🛠️
+
+---
+Made with ❤ by **AI** *slaves*!.
