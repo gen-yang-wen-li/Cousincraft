@@ -18,6 +18,7 @@ const Game = {
   camera: { x: 0, y: 0 }, // viewport top-left, in tile units
   mining: null,           // {x, y, progress: 0..1} | null
   bullets: [],            // projectiles from guns ({x,y,vx,vy,dmg,life,from,mine})
+  tntFuses: new Map(),    // lit TNT: "x,y" → seconds left before BOOM
   dayT: 0,                // 0..1 day/night phase
 
   remoteById: {},         // id → remote player (interpolated toward tx,ty)
@@ -107,6 +108,7 @@ function makeWorldAndPlayer(seed, name) {
   Game.attackCooldown = 0;
   Game.gunCooldown = 0;
   Game.bullets = [];
+  Game.tntFuses = new Map();
   Game.remoteHurtAt = {};
   Game.remoteById = {};
   Game.remotePlayers = [];
@@ -255,6 +257,7 @@ function loadWorld(data, hostRoom) {
   Game.attackCooldown = 0;
   Game.gunCooldown = 0;
   Game.bullets = [];
+  Game.tntFuses = new Map();
 
   Game.state = "playing";
   UI.showGame();
@@ -361,6 +364,12 @@ function handleNetMessage(msg, conn) {
                              life: msg.life, maxLife: msg.maxLife });
         break;
       }
+      case "ignite": {
+        // a joiner lit TNT — the host owns explosions, so it lights here
+        if (Number.isFinite(msg.x) && Number.isFinite(msg.y))
+          igniteTNT(Math.floor(msg.x), Math.floor(msg.y));
+        break;
+      }
       case "hitplayer": {
         // PVP: a joiner swung at someone. If it's ME, take the hit;
         // otherwise relay it straight to the victim's connection.
@@ -425,6 +434,10 @@ function handleNetMessage(msg, conn) {
       case "hurt":
         damagePlayer(msg.amount);
         break;
+      case "tntlit":
+        // someone lit TNT nearby — blink it locally; the host owns the boom
+        Game.tntFuses.set(msg.x + "," + msg.y, msg.fuse);
+        break;
       case "hitplayer":
         // PVP: the victim applies its OWN damage (trust-the-client,
         // same model as drops — the victim's client decides how it dies)
@@ -488,6 +501,81 @@ function sharedSet(x, y, id) {
   const msg = { t: "edit", x, y, id };
   if (Game.net.isHost) Game.net.broadcast(msg);
   else Game.net.sendToHost(msg);
+}
+
+/* ---------------- TNT ----------------
+ * Place a TNT block, then LIGHT it: shoot it with a bullet, or tap it
+ * with your hand. After a 3-second fuse (it blinks white!) it blows a
+ * ~2.6-tile hole — bedrock survives! Neighbouring TNT chain-lights.
+ * The HOST (or solo) runs the whole show; joiners just ask the host to
+ * light it and watch the blinking + the edits fly in. */
+function igniteTNT(tx, ty) {
+  if (Game.world.get(tx, ty) !== BLOCKS_IDS.TNT) return;
+  const key = tx + "," + ty;
+  if (Game.tntFuses.has(key)) return;
+  if (Game.net && !Game.net.isHost) {
+    Game.net.sendToHost({ t: "ignite", x: tx, y: ty });   // host decides
+    return;
+  }
+  Game.tntFuses.set(key, CONFIG.TNT_FUSE);
+  if (Game.net) Game.net.broadcast({ t: "tntlit", x: tx, y: ty, fuse: CONFIG.TNT_FUSE });
+}
+
+function explodeTNT(tx, ty) {
+  Game.tntFuses.delete(tx + "," + ty);
+  const R = CONFIG.TNT_RADIUS;
+
+  // 1) Blast a circle out of the world (bedrock survives!). Every hole
+  //    goes through sharedSet, so it's recorded for saves + sent to all.
+  for (let y = ty - 3; y <= ty + 3; y++) {
+    for (let x = tx - 3; x <= tx + 3; x++) {
+      if (Math.hypot(x - tx, y - ty) > R) continue;
+      const id = Game.world.get(x, y);
+      if (!id || id === BLOCKS_IDS.BEDROCK) continue;
+      // Any OTHER TNT in the blast chain-lights (short fuse). The source
+      // itself falls through below and is simply destroyed.
+      if (id === BLOCKS_IDS.TNT && !(x === tx && y === ty)) {
+        // chain reaction: the blast lights neighbouring TNT (short fuse)
+        if (!Game.tntFuses.has(x + "," + y)) {
+          Game.tntFuses.set(x + "," + y, 0.3);
+          if (Game.net) Game.net.broadcast({ t: "tntlit", x, y, fuse: 0.3 });
+        }
+        continue;
+      }
+      sharedSet(x, y, 0);
+      const k = x + "," + y;
+      if (Game.selfBlocks.has(k)) {
+        Game.selfBlocks.delete(k);
+        sendSelfBlocks();   // tell everyone the platform block is gone
+      }
+    }
+  }
+
+  // 2) Hurt mobs in the blast (host-owned — damageMob handles routing)
+  for (const m of Game.mobs) {
+    const d = Math.hypot((m.x + (m.w || 0) / 2) - (tx + 0.5),
+                         (m.y + (m.h || 0) / 2) - (ty + 0.5));
+    if (d <= R + 1) damageMob(m, CONFIG.TNT_DAMAGE, null);
+  }
+
+  // 3) Hurt players in the blast — me locally, everyone else via the
+  //    'hurt' message (same trust model as everything else).
+  const p = Game.player;
+  const dSelf = Math.hypot(p.centerX() - (tx + 0.5), p.centerY() - (ty + 0.5));
+  if (dSelf <= R + 1) damagePlayer(Math.round(CONFIG.TNT_DAMAGE * (1 - dSelf / (R + 1))));
+  if (Game.net) {
+    for (const r of Game.remotePlayers) {
+      const d = Math.hypot((r.x + CONFIG.PLAYER_W / 2) - (tx + 0.5),
+                           (r.y + CONFIG.PLAYER_H / 2) - (ty + 0.5));
+      if (d > R + 1) continue;
+      const amount = Math.round(CONFIG.TNT_DAMAGE * (1 - d / (R + 1)));
+      if (r.id === "host") damagePlayer(amount);
+      else {
+        const conn = Game.net.conns.get(r.id);
+        if (conn) conn.send({ t: "hurt", amount });
+      }
+    }
+  }
 }
 
 /* ---------------- mining & placing ---------------- */
@@ -757,6 +845,9 @@ function selectedDamage() {
 /* Swing at a mob or player at a point (tap / hold on it). */
 function attackAt(px, py) {
   if (Game.attackCooldown > 0) return;
+  // Tapping a TNT block lights its fuse — boom by hand if you must!
+  const ttx = Math.floor(px), tty = Math.floor(py);
+  if (Game.world.get(ttx, tty) === BLOCKS_IDS.TNT) { igniteTNT(ttx, tty); return; }
   const mob = mobAtPoint(px, py);
   if (mob) {
     Game.attackCooldown = CONFIG.ATTACK_COOLDOWN;
@@ -923,7 +1014,12 @@ function updateBullets(dt) {
     for (let s = 0; s < steps && !dead; s++) {
       b.x += (b.vx * dt) / steps;
       b.y += (b.vy * dt) / steps;
-      if (blockIsSolid(Game.world.get(Math.floor(b.x), Math.floor(b.y)))) {
+      const tx = Math.floor(b.x), ty = Math.floor(b.y);
+      // Shooting TNT lights its fuse — bullets stop there, boom follows.
+      if (Game.world.get(tx, ty) === BLOCKS_IDS.TNT) {
+        igniteTNT(tx, ty); dead = true; break;
+      }
+      if (blockIsSolid(Game.world.get(tx, ty))) {
         dead = true; break;
       }
       const mob = mobAtPoint(b.x, b.y);
@@ -1119,6 +1215,24 @@ function update(dt) {
   }
 
   if (Game.miningCooldown > 0) Game.miningCooldown -= dt;
+
+  // TNT fuses burn down. Host & solo run the show (explosions, damage);
+  // joiners just count down so the block BLINKS — their world changes
+  // arrive as 'edit' messages from the host.
+  if (Game.tntFuses.size) {
+    const boom = [];
+    for (const [key, t] of Game.tntFuses) {
+      const left = t - dt;
+      if (left <= 0) {
+        Game.tntFuses.delete(key);
+        if (!Game.net || Game.net.isHost) boom.push(key);
+      } else Game.tntFuses.set(key, left);
+    }
+    for (const key of boom) {
+      const parts = key.split(",");
+      explodeTNT(Number(parts[0]), Number(parts[1]));
+    }
+  }
 
   if (p.dead) {
     Game.deathTimer -= dt;

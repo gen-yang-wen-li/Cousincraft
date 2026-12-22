@@ -68,6 +68,11 @@ const CONFIG = {
   // ---- inventory ----
   HOTBAR_SIZE: 9,         // hotbar slots — they all start EMPTY,
                           // you fill them by mining/looting/crafting
+
+  // ---- TNT ----
+  TNT_FUSE: 3,            // seconds from ignition to BOOM
+  TNT_RADIUS: 2.6,        // blast radius in tiles (blocks, mobs & players)
+  TNT_DAMAGE: 40,         // damage at the blast centre (falls off with distance)
 };
 
 /* handy shortcuts used everywhere else */

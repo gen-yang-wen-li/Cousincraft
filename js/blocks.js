@@ -30,6 +30,7 @@ const BLOCKS = [
   // TORCH: a light source! solid=false (you walk through it) and
   // light=1 means lighting.js seeds full brightness around it.
   { id: 10, key: "torch",   name: "Torch",    color: "#ffb340",     shade: "#e09020",     solid: false, hardness: 0.1,      drop: 10,     light: 1 },
+  { id: 11, key: "tnt",     name: "TNT",      color: "#c0392b",     shade: "#a93226",     solid: true,  hardness: 0.2,      drop: 11 },
 ];
 
 /* Named id lookup so other files never hard-code numbers: BLOCKS_IDS.STONE === 3 */

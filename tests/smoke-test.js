@@ -648,6 +648,42 @@ check("host broadcasts shots with from=host",
 Game.net = null;
 Game.player.hp = CONFIG.MAX_HP;
 
+// ---- TNT ----
+check("TNT block exists (solid, id 11)", BLOCKS_IDS.TNT === 11 && blockIsSolid(BLOCKS_IDS.TNT));
+check("TNT recipe: coal×2 + wood×2 → 1 TNT",
+      RECIPES.some((r) => r.out.id === BLOCKS_IDS.TNT && r.out.count === 1 &&
+        r.in.some((i) => i.id === BLOCKS_IDS.COAL && i.count === 2) &&
+        r.in.some((i) => i.id === BLOCKS_IDS.WOOD && i.count === 2)));
+
+startSolo("Boomer");
+const ex = Math.floor(Game.player.x) + 10, ey = Math.floor(Game.player.y) + 10;
+Game.world.set(ex, ey, BLOCKS_IDS.TNT, true);
+igniteTNT(ex, ey);
+check("lighting TNT sets its fuse", Game.tntFuses.has(ex + "," + ey));
+const editsBefore = Game.world.edits.length;
+explodeTNT(ex, ey);
+check("blast removes the TNT", Game.world.get(ex, ey) === 0);
+check("blast edits are recorded for saving", Game.world.edits.length > editsBefore);
+check("fuse is cleared after the boom", !Game.tntFuses.has(ex + "," + ey));
+
+// chain reaction: neighbouring TNT gets a short fuse from the blast
+Game.world.set(ex, ey, BLOCKS_IDS.TNT, true);
+Game.world.set(ex + 1, ey, BLOCKS_IDS.TNT, true);
+explodeTNT(ex, ey);
+check("neighbouring TNT chain-lights (0.3s fuse)",
+      Game.tntFuses.get((ex + 1) + "," + ey) <= 0.3);
+
+// joiner ignite goes to the host; tntlit makes a joiner blink
+const sent = [];
+Game.net = { isHost: false, sendToHost(m) { sent.push(m); }, conns: new Map(), broadcast(m) { sent.push(m); } };
+Game.world.set(ex + 5, ey, BLOCKS_IDS.TNT, true);
+igniteTNT(ex + 5, ey);
+check("joiner asks the host to ignite", sent.some((m) => m.t === "ignite" && m.x === ex + 5));
+Game.tntFuses.clear();
+handleNetMessage({ t: "tntlit", x: 5, y: 5, fuse: 2 }, null);
+check("tntlit makes the joiner blink", Game.tntFuses.has("5,5"));
+Game.net = null;
+
 console.log(failures === 0 ? "\\nALL TESTS PASSED" : "\\n" + failures + " TEST(S) FAILED");
 globalThis.__failures = failures;
 `;

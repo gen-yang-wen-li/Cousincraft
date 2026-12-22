@@ -105,6 +105,16 @@ hunger) but still food; chicken and beef fill you right up.
   flicker. At **night** the world itself is genuinely dark: sunlight reach
   shrinks, so a torch is your best friend until dawn.
 
+### 🧨 TNT
+
+- **Craft**: coal ×2 + wood ×2 → **1 TNT**, then place it like any block.
+- **Light it**: shoot it with a bullet, or tap it with your hand.
+- After a **3-second fuse** — watch it blink white! — it blows a ~2.6-tile
+  hole: blocks vanish (**bedrock survives!**), mobs and players near the
+  blast take heavy damage, and **neighbouring TNT chain-explodes**.
+  In multiplayer the host runs every explosion, so nobody's screen disagrees.
+  Use with caution. 💥
+
 ### ⚔️ PVP — careful, friendly fire!
 
 In multiplayer your swing (`F` / tap-and-hold) hits the nearest **mob OR

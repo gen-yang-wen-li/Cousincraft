@@ -190,7 +190,24 @@ const Renderer = {
         if (!def.color) continue;       // nothing drawable
         const px = x * TILE - ox;
 
-        if (typeof BLOCKS_IDS !== 'undefined' && id === BLOCKS_IDS.TORCH) {
+        if (typeof BLOCKS_IDS !== 'undefined' && id === BLOCKS_IDS.TNT) {
+          // TNT: a red block with a white band and tiny letters — and it
+          // BLINKS white while its fuse is burning (3 seconds to BOOM!).
+          ctx.fillStyle = ((x + y) & 1) ? def.color : def.shade;
+          ctx.fillRect(px, py, TILE, TILE);
+          ctx.fillStyle = '#f5f0e6';
+          ctx.fillRect(px, py + TILE * 0.36, TILE, TILE * 0.28);
+          ctx.fillStyle = '#7b241c';
+          ctx.font = 'bold ' + Math.max(5, Math.round(TILE * 0.22)) + 'px monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText('TNT', px + TILE / 2, py + TILE * 0.57);
+          ctx.textAlign = 'left';
+          if (game.tntFuses && game.tntFuses.has(x + "," + y)) {
+            const blink = (Math.sin(Date.now() / 90) + 1) / 2;
+            ctx.fillStyle = 'rgba(255,255,255,' + (blink * 0.55).toFixed(2) + ')';
+            ctx.fillRect(px, py, TILE, TILE);
+          }
+        } else if (typeof BLOCKS_IDS !== 'undefined' && id === BLOCKS_IDS.TORCH) {
           // Torch: a little stick with a flickering flame (no full-tile
           // square — you can see the wall behind it).
           ctx.fillStyle = '#7a4a22';
