@@ -19,6 +19,7 @@ const Game = {
   mining: null,           // {x, y, progress: 0..1} | null
   bullets: [],            // projectiles from guns ({x,y,vx,vy,dmg,life,from,mine})
   tntFuses: new Map(),    // lit TNT: "x,y" → seconds left before BOOM
+  chests: new Map(),      // storage: "x,y" → [27 slots] of {id,count}|null
   dayT: 0,                // 0..1 day/night phase
 
   remoteById: {},         // id → remote player (interpolated toward tx,ty)
@@ -109,6 +110,7 @@ function makeWorldAndPlayer(seed, name) {
   Game.gunCooldown = 0;
   Game.bullets = [];
   Game.tntFuses = new Map();
+  Game.chests = new Map();
   Game.remoteHurtAt = {};
   Game.remoteById = {};
   Game.remotePlayers = [];
@@ -152,6 +154,7 @@ function saveWorld() {
     hunger: Game.hunger,
     inventory: Game.inventory,          // [{id, count} | null, ...] — even in multiplayer!
     selfBlocks: selfBlockList(),        // your platform blocks too!
+    chests: chestList(),                // every chest and what's inside!
   };
   const json = JSON.stringify(data);
 
@@ -245,7 +248,6 @@ function loadWorld(data, hostRoom) {
   for (const s of (data.selfBlocks || [])) {
     if (Array.isArray(s) && s.length === 3) Game.selfBlocks.set(s[0] + "," + s[1], s[2]);
   }
-
   // fresh session: no mobs/drops/death ghosts left over from before the load
   Game.mobs = [];
   Game.drops = [];
@@ -258,6 +260,13 @@ function loadWorld(data, hostRoom) {
   Game.gunCooldown = 0;
   Game.bullets = [];
   Game.tntFuses = new Map();
+  Game.chests = new Map();
+
+  // chests (save v2 carries them; older saves simply had none)
+  for (const c of (data.chests || [])) {
+    if (c && Number.isFinite(c.x) && Number.isFinite(c.y) && Array.isArray(c.slots))
+      Game.chests.set(c.x + "," + c.y, c.slots);
+  }
 
   Game.state = "playing";
   UI.showGame();
@@ -331,7 +340,7 @@ function handleNetMessage(msg, conn) {
         upsertRemote(conn.connectionId, msg.name);
         // send the world "recipe" so the newcomer matches our world
         conn.send({ t: "welcome", seed: Game.world.seed, edits: Game.world.edits,
-                    self: hostSelfSummary() });
+                    self: hostSelfSummary(), chests: chestList() });
         UI.setRoomInfo("Room · " + (Game.net.conns.size + 1) + " players");
         break;
       case "hitmob": {
@@ -392,6 +401,11 @@ function handleNetMessage(msg, conn) {
         Game.world.set(msg.x, msg.y, msg.id, true);  // record for late joiners
         Game.net.broadcast(msg);                     // relay to everyone else
         break;
+      case "chest":
+        // a joiner stashed/looted a chest — store it and relay to everyone
+        applyChestMsg(msg);
+        Game.net.broadcast(msg);
+        break;
     }
   } else {
     switch (msg.t) {
@@ -401,6 +415,7 @@ function handleNetMessage(msg, conn) {
         // export the whole world (save files work in every mode!)
         for (const e of msg.edits) Game.world.set(e.x, e.y, e.id, true);
         for (const s of msg.self || []) setRemoteSelf(s.id, s.blocks);
+        for (const c of msg.chests || []) applyChestMsg(c);
         Game.state = "playing";
         UI.showGame();
         UI.setRoomInfo("Room · joined");
@@ -424,6 +439,12 @@ function handleNetMessage(msg, conn) {
       case "edit":
         // recorded=true so a joiner's save file includes every change
         Game.world.set(msg.x, msg.y, msg.id, true);
+        break;
+      case "chest":
+        // someone's chest changed — keep our copy in sync (and our save)
+        applyChestMsg(msg);
+        if (typeof UI !== "undefined" && UI.isChestOpen && UI.isChestOpen())
+          UI._renderChest();
         break;
       case "self":
         setRemoteSelf(msg.id, msg.blocks);
@@ -542,6 +563,7 @@ function explodeTNT(tx, ty) {
         }
         continue;
       }
+      if (id === BLOCKS_IDS.CHEST) spillChest(x, y);   // blasts spill chests too
       sharedSet(x, y, 0);
       const k = x + "," + y;
       if (Game.selfBlocks.has(k)) {
@@ -576,6 +598,59 @@ function explodeTNT(tx, ty) {
       }
     }
   }
+}
+
+/* ---------------- chests ----------------
+ * Chests are storage boxes: 27 slots each. Tap one to open its panel,
+ * tap a chest slot to TAKE that stack, tap one of YOUR slots to PUT a
+ * stack in. Changes travel like terrain edits ({t:'chest'} messages,
+ * host relays them) and save files carry every chest. Breaking or
+ * blowing up a chest spills its contents onto the ground. */
+
+/* The chest's slot array — created empty on first touch. */
+function getChest(x, y) {
+  const key = x + "," + y;
+  if (!Game.chests.has(key))
+    Game.chests.set(key, new Array(CONFIG.CHEST_SLOTS).fill(null));
+  return Game.chests.get(key);
+}
+
+/* Store chest contents locally AND send them to everyone.
+ * slots = null means "this chest is gone". */
+function pushChest(x, y, slots) {
+  const key = x + "," + y;
+  if (slots) Game.chests.set(key, slots);
+  else Game.chests.delete(key);
+  if (!Game.net) return;
+  const msg = { t: "chest", x, y, slots: slots || null };
+  if (Game.net.isHost) Game.net.broadcast(msg);
+  else Game.net.sendToHost(msg);
+}
+
+/* Empty a chest onto the ground as item entities, then forget it. */
+function spillChest(x, y) {
+  const slots = Game.chests.get(x + "," + y);
+  Game.chests.delete(x + "," + y);
+  pushChest(x, y, null);
+  if (!slots) return;
+  for (const s of slots) if (s) spawnDrop(x + 0.5, y + 0.5, s.id, s.count);
+}
+
+/* Every chest, for welcome messages and save files. */
+function chestList() {
+  const out = [];
+  for (const [key, slots] of Game.chests) {
+    const parts = key.split(",");
+    out.push({ x: Number(parts[0]), y: Number(parts[1]), slots });
+  }
+  return out;
+}
+
+/* Apply a {t:'chest'} message (host relays, joiners receive). */
+function applyChestMsg(msg) {
+  if (!Number.isFinite(msg.x) || !Number.isFinite(msg.y)) return;
+  if (Array.isArray(msg.slots)) Game.chests.set(msg.x + "," + msg.y, msg.slots);
+  else Game.chests.delete(msg.x + "," + msg.y);
 }
 
 /* ---------------- mining & placing ---------------- */
@@ -686,6 +761,8 @@ function updateInteraction(dt) {
     // leaves sometimes also drop an apple to eat
     if (id === BLOCKS_IDS.LEAVES && Math.random() < 0.25)
       spawnDrop(dx, dy, ITEMS_IDS.APPLE, 1);
+    // Breaking a chest spills everything it was holding!
+    if (id === BLOCKS_IDS.CHEST) spillChest(tx, ty);
     Game.mining = null;
     Game.miningCooldown = CONFIG.MINE_COOLDOWN;
   }

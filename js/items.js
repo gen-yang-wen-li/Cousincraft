@@ -83,6 +83,8 @@ const RECIPES = [
     in:  [{ id: BLOCKS_IDS.COAL, count: 1 }, { id: BLOCKS_IDS.WOOD, count: 1 }] },
   { out: { id: BLOCKS_IDS.TNT,          count: 1 },
     in:  [{ id: BLOCKS_IDS.COAL, count: 2 }, { id: BLOCKS_IDS.WOOD, count: 2 }] },
+  { out: { id: BLOCKS_IDS.CHEST,        count: 1 },
+    in:  [{ id: BLOCKS_IDS.WOOD, count: 8 }] },
   { out: { id: ITEMS_IDS.PISTOL,        count: 1 },
     in:  [{ id: BLOCKS_IDS.IRON, count: 3 }, { id: BLOCKS_IDS.WOOD, count: 2 }] },
   { out: { id: ITEMS_IDS.SHOTGUN,       count: 1 },

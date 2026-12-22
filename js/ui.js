@@ -46,6 +46,7 @@ const UI = {
       hungerfill: $("hungerfill"), hugertext: $("hugertext"),
       invpanel: $("invpanel"), invgrid: $("invgrid"),
       craftpanel: $("craftpanel"), craftlist: $("craftlist"),
+      chestpanel: $("chestpanel"), chestgrid: $("chestgrid"), chestinv: $("chestinv"),
       msg: $("msg"),
     };
 
@@ -171,6 +172,7 @@ const UI = {
       this.invSlots.forEach((el, i) => this._renderSlot(el, slots[i] || null));
     }
     if (this.isCraftOpen()) this._renderCraft(slots);
+    if (this.isChestOpen()) this._renderChest();
   },
 
   // One slot box: emoji icon for items, colored square for blocks.
@@ -213,6 +215,107 @@ const UI = {
       el.appendChild(k);
     }
     return el;
+  },
+
+  // ---------- chest panel (tap chest slot = take, tap your slot = put in) ----------
+
+  isChestOpen() { return !!this.chestAt; },
+
+  openChest(x, y) {
+    getChest(x, y);                       // make sure it exists (empty is fine)
+    this.chestAt = { x, y };
+    this.els.chestpanel.classList.remove("hidden");
+    this._renderChest();
+  },
+
+  closeChest() {
+    this.chestAt = null;
+    this.els.chestpanel.classList.add("hidden");
+  },
+
+  toggleChest(x, y) {
+    if (this.isChestOpen() && this.chestAt.x === x && this.chestAt.y === y)
+      this.closeChest();
+    else this.openChest(x, y);
+  },
+
+  // Build the 27 chest slots + 9 of YOUR slots once, lazily.
+  _chestEls() {
+    if (this._chestGridEls) return;
+    this._chestGridEls = [];
+    for (let i = 0; i < CONFIG.CHEST_SLOTS; i++) {
+      const el = this._buildSlot();
+      el.addEventListener("click", () => this.chestTake(i));
+      this.els.chestgrid.appendChild(el);
+      this._chestGridEls.push(el);
+    }
+    this._chestInvEls = [];
+    for (let i = 0; i < CONFIG.HOTBAR_SIZE; i++) {
+      const el = this._buildSlot(i + 1);
+      el.addEventListener("click", () => this.chestDeposit(i));
+      this.els.chestinv.appendChild(el);
+      this._chestInvEls.push(el);
+    }
+  },
+
+  _renderChest() {
+    if (!this.chestAt) return;
+    this._chestEls();
+    const slots = Game.chests.get(this.chestAt.x + "," + this.chestAt.y) || [];
+    this._chestGridEls.forEach((el, i) => this._renderSlot(el, slots[i] || null));
+    this._chestInvEls.forEach((el, i) => this._renderSlot(el, Game.inventory[i] || null));
+  },
+
+  // Tap a chest slot: the whole stack hops into your backpack.
+  chestTake(i) {
+    if (!this.chestAt) return;
+    const slots = getChest(this.chestAt.x, this.chestAt.y);
+    const s = slots[i];
+    if (!s) return;
+    const left = invAdd(Game.inventory, s.id, s.count);
+    if (left > 0) {
+      this.showMessage("Backpack is full!", 1200);
+      return;                              // nothing moved — try another slot
+    }
+    slots[i] = null;
+    pushChest(this.chestAt.x, this.chestAt.y, slots);
+    this.refreshInventory(Game.inventory);
+    this._renderChest();
+  },
+
+  // Tap one of YOUR slots: that stack goes into the chest (topping up
+  // matching stacks first, then any empty slot).
+  chestDeposit(i) {
+    if (!this.chestAt) return;
+    const src = Game.inventory[i];
+    if (!src) return;
+    const slots = getChest(this.chestAt.x, this.chestAt.y);
+    // How much fits? Count merge room + empty slots BEFORE moving anything,
+    // so a half-filled chest can never duplicate items.
+    let space = 0;
+    for (const s of slots) {
+      if (s && s.id === src.id && s.count < MAX_STACK) space += MAX_STACK - s.count;
+      else if (!s) space += MAX_STACK;
+    }
+    const take = Math.min(src.count, space);
+    if (take <= 0) { this.showMessage("Chest is full!", 1200); return; }
+    let count = take;
+    for (const s of slots) {
+      if (count <= 0) break;
+      if (s && s.id === src.id && s.count < MAX_STACK) {
+        const add = Math.min(count, MAX_STACK - s.count);
+        s.count += add;
+        count -= add;
+      }
+    }
+    for (let j = 0; j < slots.length && count > 0; j++) {
+      if (!slots[j]) { slots[j] = { id: src.id, count }; count = 0; }
+    }
+    src.count -= take;
+    if (src.count <= 0) Game.inventory[i] = null;
+    pushChest(this.chestAt.x, this.chestAt.y, slots);
+    this.refreshInventory(Game.inventory);
+    this._renderChest();
   },
 
   // Unified icon lookup: items.js gives us {name, icon, color, kind}.

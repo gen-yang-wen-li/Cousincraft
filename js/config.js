@@ -73,6 +73,9 @@ const CONFIG = {
   TNT_FUSE: 3,            // seconds from ignition to BOOM
   TNT_RADIUS: 2.6,        // blast radius in tiles (blocks, mobs & players)
   TNT_DAMAGE: 40,         // damage at the blast centre (falls off with distance)
+
+  // ---- Chests ----
+  CHEST_SLOTS: 27,        // storage slots per chest (3 rows of 9)
 };
 
 /* handy shortcuts used everywhere else */

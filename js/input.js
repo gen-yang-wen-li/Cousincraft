@@ -143,6 +143,19 @@ const Input = {
         } catch (err) { /* not allowed — stay windowed */ }
       }
 
+      // Chests: tap/click one to open or close its storage panel — that
+      // tap must NOT also start mining the tile.
+      if (e.button !== 2 && typeof Game !== "undefined" && Game.state === "playing") {
+        const t = screenToTile(e.clientX, e.clientY);
+        if (Game.world.get(t.tx, t.ty) === BLOCKS_IDS.CHEST) {
+          if (UI.isChestOpen() && UI.chestAt.x === t.tx && UI.chestAt.y === t.ty)
+            UI.closeChest();
+          else if (inReach(t.tx, t.ty)) UI.openChest(t.tx, t.ty);
+          else UI.showMessage("Too far away — walk closer!", 1200);
+          return;
+        }
+      }
+
       if (e.button === 2) {
         this._rightClick = true;                       // right-click = place
       } else {

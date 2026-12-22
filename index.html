@@ -5,7 +5,7 @@
 <!-- viewport-fit + user-scalable=no = good for Android fullscreen -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Cousincraft</title>
-<link rel="stylesheet" href="css/style.css?v=20">
+<link rel="stylesheet" href="css/style.css?v=21">
 </head>
 <body>
 
@@ -65,6 +65,14 @@
   <div id="craftlist"></div>
 </div>
 
+<div id="chestpanel" class="gamepanel hidden">
+  <h3>📦 Chest</h3>
+  <p class="panelhint">Tap a chest slot to take it · tap your slot to put it in.</p>
+  <div id="chestgrid"></div>
+  <div class="chestinvlabel">Your items</div>
+  <div id="chestinv"></div>
+</div>
+
 <!-- Touch controls are drawn ON the canvas now (see js/renderer.js
      _drawTouchButtons + js/input.js touchLayout) — they fit any screen. -->
 
@@ -73,18 +81,18 @@
 <!-- PeerJS library (bundled locally — no CDN needed) -->
 <script src="peerjs.js"></script>
 <!-- Game code, loaded in order. Each file has one job. -->
-<script src="js/config.js?v=20"></script>
-<script src="js/blocks.js?v=20"></script>
-<script src="js/items.js?v=20"></script>
-<script src="js/worldgen.js?v=20"></script>
-<script src="js/world.js?v=20"></script>
-<script src="js/player.js?v=20"></script>
-<script src="js/mobs.js?v=20"></script>
-<script src="js/lighting.js?v=20"></script>
-<script src="js/input.js?v=20"></script>
-<script src="js/renderer.js?v=20"></script>
-<script src="js/ui.js?v=20"></script>
-<script src="js/net.js?v=20"></script>
-<script src="js/main.js?v=20"></script>
+<script src="js/config.js?v=21"></script>
+<script src="js/blocks.js?v=21"></script>
+<script src="js/items.js?v=21"></script>
+<script src="js/worldgen.js?v=21"></script>
+<script src="js/world.js?v=21"></script>
+<script src="js/player.js?v=21"></script>
+<script src="js/mobs.js?v=21"></script>
+<script src="js/lighting.js?v=21"></script>
+<script src="js/input.js?v=21"></script>
+<script src="js/renderer.js?v=21"></script>
+<script src="js/ui.js?v=21"></script>
+<script src="js/net.js?v=21"></script>
+<script src="js/main.js?v=21"></script>
 </body>
 </html>

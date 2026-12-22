@@ -115,6 +115,18 @@ hunger) but still food; chicken and beef fill you right up.
   In multiplayer the host runs every explosion, so nobody's screen disagrees.
   Use with caution. 💥
 
+### 📦 Chests
+
+- **Craft**: wood ×8 → **1 Chest**, then place it like any block.
+- **Tap a chest** to open it: 27 storage slots. Tap a chest slot to **take**
+  that stack into your backpack; tap one of **your** slots to **put** a stack
+  in (matching stacks merge automatically).
+- Tap the chest again (or press E) to close it.
+- **Break or blow up a chest** and everything inside spills onto the ground —
+  don't stash your goods next to TNT! 😅
+- Chests sync between players like terrain edits, and **save files carry
+  every chest** with its contents.
+
 ### ⚔️ PVP — careful, friendly fire!
 
 In multiplayer your swing (`F` / tap-and-hold) hits the nearest **mob OR

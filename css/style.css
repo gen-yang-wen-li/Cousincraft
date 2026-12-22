@@ -195,6 +195,23 @@ button.big:disabled { background: #555; cursor: wait; }
   justify-content: center;
 }
 #invgrid .slot { width: 64px; height: 64px; }
+
+/* Chest panel: 27 chest slots (3 rows of 9) + your 9 hotbar slots below. */
+#chestgrid {
+  display: grid;
+  grid-template-columns: repeat(9, 48px);
+  gap: 5px;
+  justify-content: center;
+}
+#chestgrid .slot { width: 48px; height: 48px; }
+.chestinvlabel { color: #9ab; font-size: 12px; margin: 10px 0 4px; text-align: center; }
+#chestinv {
+  display: grid;
+  grid-template-columns: repeat(9, 48px);
+  gap: 5px;
+  justify-content: center;
+}
+#chestinv .slot { width: 48px; height: 48px; }
 .slot .icon {
   position: absolute; inset: 0;
   display: flex; align-items: center; justify-content: center;

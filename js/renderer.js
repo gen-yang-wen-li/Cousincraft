@@ -207,6 +207,16 @@ const Renderer = {
             ctx.fillStyle = 'rgba(255,255,255,' + (blink * 0.55).toFixed(2) + ')';
             ctx.fillRect(px, py, TILE, TILE);
           }
+        } else if (typeof BLOCKS_IDS !== 'undefined' && id === BLOCKS_IDS.CHEST) {
+          // Chest: a wooden box — lid line, two iron bands, golden latch.
+          ctx.fillStyle = ((x + y) & 1) ? def.color : def.shade;
+          ctx.fillRect(px, py, TILE, TILE);
+          ctx.fillStyle = '#5d3a1a';
+          ctx.fillRect(px, py + TILE * 0.45, TILE, Math.max(1, TILE * 0.07));
+          ctx.fillRect(px + TILE * 0.12, py, Math.max(1, TILE * 0.07), TILE);
+          ctx.fillRect(px + TILE * 0.81, py, Math.max(1, TILE * 0.07), TILE);
+          ctx.fillStyle = '#f1c40f';
+          ctx.fillRect(px + TILE * 0.42, py + TILE * 0.38, TILE * 0.16, TILE * 0.18);
         } else if (typeof BLOCKS_IDS !== 'undefined' && id === BLOCKS_IDS.TORCH) {
           // Torch: a little stick with a flickering flame (no full-tile
           // square — you can see the wall behind it).

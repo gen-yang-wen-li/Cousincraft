@@ -684,6 +684,60 @@ handleNetMessage({ t: "tntlit", x: 5, y: 5, fuse: 2 }, null);
 check("tntlit makes the joiner blink", Game.tntFuses.has("5,5"));
 Game.net = null;
 
+// ---- Chests ----
+check("Chest block exists (solid, id 12)",
+      BLOCKS_IDS.CHEST === 12 && blockIsSolid(BLOCKS_IDS.CHEST));
+check("Chest recipe: wood×8 → 1",
+      RECIPES.some((r) => r.out.id === BLOCKS_IDS.CHEST &&
+        r.in.some((i) => i.id === BLOCKS_IDS.WOOD && i.count === 8)));
+
+startSolo("Stasher");
+const cx2 = Math.floor(Game.player.x) + 3, cy2 = Math.floor(Game.player.y) - 1;
+UI.openChest(cx2, cy2);
+check("opening a chest creates it + panel opens",
+      Game.chests.has(cx2 + "," + cy2) && UI.isChestOpen());
+Game.chests.get(cx2 + "," + cy2)[0] = { id: ITEMS_IDS.APPLE, count: 5 };
+UI._renderChest();
+UI.chestTake(0);
+check("take: chest stack → backpack",
+      invCount(Game.inventory, ITEMS_IDS.APPLE) === 5 &&
+      !Game.chests.get(cx2 + "," + cy2)[0]);
+UI.chestDeposit(0);
+check("deposit: backpack stack → chest",
+      invCount(Game.inventory, ITEMS_IDS.APPLE) === 0 &&
+      Game.chests.get(cx2 + "," + cy2)[0].count === 5);
+UI.closeChest();
+check("closing hides the panel", !UI.isChestOpen());
+
+// breaking / blasting a chest spills its contents onto the ground
+Game.chests.get(cx2 + "," + cy2)[0] = { id: ITEMS_IDS.GOO, count: 3 };
+const dropsBefore = Game.drops.length;
+spillChest(cx2, cy2);
+check("spill: contents become drops + chest is gone",
+      Game.drops.length === dropsBefore + 1 && !Game.chests.has(cx2 + "," + cy2));
+
+// save files carry chests; loading restores them
+let savedJson = null;
+localStorage.setItem = (k, v) => { savedJson = v; };
+Game.chests.set("10,10", new Array(CONFIG.CHEST_SLOTS).fill(null));
+saveWorld();
+const saved = savedJson ? JSON.parse(savedJson) : null;
+check("save file carries chests",
+      saved && Array.isArray(saved.chests) && saved.chests.some((c) => c.x === 10 && c.y === 10));
+Game.chests.delete("10,10");
+loadWorld(JSON.parse(savedJson));
+check("load restores chests", Game.chests.has("10,10"));
+
+// chest messages: joiner→host (relayed) and host→joiner (applied)
+const relayedChest = [];
+Game.net = { isHost: true, conns: new Map(), broadcast(m) { relayedChest.push(m); } };
+handleNetMessage({ t: "chest", x: 7, y: 7, slots: new Array(CONFIG.CHEST_SLOTS).fill(null) });
+check("host stores joiner's chest change + relays it",
+      Game.chests.has("7,7") && relayedChest.some((m) => m.t === "chest" && m.x === 7));
+Game.net = { isHost: false, conns: new Map(), sendToHost() {}, broadcast() {} };
+handleNetMessage({ t: "chest", x: 8, y: 8, slots: null });   // chest removed
+check("joiner applies chest removal", !Game.chests.has("8,8"));
+
 console.log(failures === 0 ? "\\nALL TESTS PASSED" : "\\n" + failures + " TEST(S) FAILED");
 globalThis.__failures = failures;
 `;
