@@ -56,6 +56,7 @@ const UI = {
     // 📂 Load world from file: the pretty button clicks a hidden
     // <input type=file>, then we hand the raw text to main.js.
     $("btn-load").addEventListener("click", () => this.els.loadfile.click());
+    $("chestclose").addEventListener("click", () => this.closeChest());
     this.els.loadfile.addEventListener("change", () => {
       const f = this.els.loadfile.files && this.els.loadfile.files[0];
       if (!f) return;

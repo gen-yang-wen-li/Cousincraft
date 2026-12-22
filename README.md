@@ -121,7 +121,7 @@ hunger) but still food; chicken and beef fill you right up.
 - **Tap a chest** to open it: 27 storage slots. Tap a chest slot to **take**
   that stack into your backpack; tap one of **your** slots to **put** a stack
   in (matching stacks merge automatically).
-- Tap the chest again (or press E) to close it.
+- Close it with the **✕ button**, or tap the chest tile again.
 - **Break or blow up a chest** and everything inside spills onto the ground —
   don't stash your goods next to TNT! 😅
 - Chests sync between players like terrain edits, and **save files carry
