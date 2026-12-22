@@ -104,12 +104,42 @@ const Renderer = {
       ctx.fillRect(0, 0, this.viewW, this.viewH);
     }
 
+    // "Tap to open"-style buttons under nearby activatable blocks (drawn
+    // above the night blanket so they stay readable). Input.blockButtons()
+    // is the single source of truth — taps hit-test the very same rects.
+    if (typeof Input !== 'undefined' && game.state === 'playing') {
+      this._drawBlockButtons(ctx, game);
+    }
+
     // Phones/tablets: the control buttons live ON the canvas now (they
     // used to be DOM elements). Input.touchLayout() is the single source
     // of truth — Input hit-tests the very same rects, so drawing and
     // tapping can never drift apart.
     if (typeof Input !== 'undefined' && Input.isTouch && game.state === 'playing') {
       this._drawTouchButtons(ctx, game);
+    }
+  },
+
+  // ---------- "activate" buttons under nearby blocks ----------
+
+  _drawBlockButtons(ctx, game) {
+    if (typeof Input.blockButtons !== 'function') return;
+    const btns = Input.blockButtons();
+    if (!btns.length) return;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const b of btns) {
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(b.x, b.y, b.w, b.h, 8);
+      else ctx.rect(b.x, b.y, b.w, b.h);
+      ctx.fillStyle = 'rgba(18,22,30,.9)';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(255,255,255,.5)';
+      ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.font = '13px sans-serif';
+      ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 + 1);
     }
   },
 

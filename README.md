@@ -118,9 +118,12 @@ hunger) but still food; chicken and beef fill you right up.
 ### 📦 Chests
 
 - **Craft**: wood ×8 → **1 Chest**, then place it like any block.
-- **Tap a chest** to open it: 27 storage slots. Tap a chest slot to **take**
-  that stack into your backpack; tap one of **your** slots to **put** a stack
-  in (matching stacks merge automatically).
+- When you're close, a **Tap to open** button appears right below the chest —
+  no need to hunt for the right tile. (This button system is modular: future
+  activatable blocks like doors or furnaces will reuse it.)
+- **Tap a chest** (or its button) to open it: 27 storage slots. Tap a chest
+  slot to **take** that stack into your backpack; tap one of **your** slots to
+  **put** a stack in (matching stacks merge automatically).
 - Close it with the **✕ button**, or tap the chest tile again.
 - **Break or blow up a chest** and everything inside spills onto the ground —
   don't stash your goods next to TNT! 😅

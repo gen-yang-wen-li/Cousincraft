@@ -738,6 +738,31 @@ Game.net = { isHost: false, conns: new Map(), sendToHost() {}, broadcast() {} };
 handleNetMessage({ t: "chest", x: 8, y: 8, slots: null });   // chest removed
 check("joiner applies chest removal", !Game.chests.has("8,8"));
 
+// ---- "Tap to open" buttons (modular BLOCK_ACTIONS) ----
+check("BLOCK_ACTIONS: chest has an activate button",
+      typeof BLOCK_ACTIONS[BLOCKS_IDS.CHEST] === "object" &&
+      BLOCK_ACTIONS[BLOCKS_IDS.CHEST].label === "Tap to open" &&
+      typeof BLOCK_ACTIONS[BLOCKS_IDS.CHEST].action === "function");
+
+startSolo("Buttonish");
+Game.camera.x = Game.player.x - 16; Game.camera.y = Game.player.y - 12;
+const btx = Math.floor(Game.player.x) + 2, bty = Math.floor(Game.player.y);
+Game.world.set(btx, bty, BLOCKS_IDS.CHEST, true);
+const bb = Input.blockButtons();
+check("nearby chest shows one 'Tap to open' button",
+      bb.length === 1 && bb[0].label === "Tap to open" &&
+      bb[0].tx === btx && bb[0].ty === bty);
+const box = Math.round(Game.camera.x * CONFIG.TILE), boy = Math.round(Game.camera.y * CONFIG.TILE);
+check("button sits BELOW the block",
+      bb.length === 1 && bb[0].y >= bty * CONFIG.TILE - boy + CONFIG.TILE);
+bb[0].action(bb[0].tx, bb[0].ty);
+check("tapping the button opens the chest",
+      UI.isChestOpen() && UI.chestAt.x === btx && UI.chestAt.y === bty);
+UI.closeChest();
+Game.world.set(btx, bty, 0, true);
+Game.world.set(Math.floor(Game.player.x) + 20, Math.floor(Game.player.y), BLOCKS_IDS.CHEST, true);
+check("chest out of range shows no button", Input.blockButtons().length === 0);
+
 console.log(failures === 0 ? "\\nALL TESTS PASSED" : "\\n" + failures + " TEST(S) FAILED");
 globalThis.__failures = failures;
 `;

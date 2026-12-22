@@ -16,6 +16,62 @@ const Input = {
   _touch: { left: false, right: false, jump: false },
   _holds: {},             // pointerId -> held button ('left'/'right'/'jump')
 
+  // ---------- "activate" buttons under nearby blocks ----------
+  // Every block listed in BLOCK_ACTIONS (blocks.js) grows a little button
+  // just BELOW it when the player is close. The renderer draws exactly the
+  // rects returned here and pointerdown hit-tests the same ones — same
+  // single-source-of-truth trick as touchLayout().
+  blockButtons() {
+    const out = [];
+    if (typeof Game === "undefined" || !Game.world || Game.state !== "playing") return out;
+    if (typeof BLOCK_ACTIONS === "undefined") return out;
+    const TILE = CONFIG.TILE;
+    const ox = Math.round(Game.camera.x * TILE);   // same transform as the renderer
+    const oy = Math.round(Game.camera.y * TILE);
+    const p = Game.player;
+    const pcx = p.x + CONFIG.PLAYER_W / 2;         // player center (tile units)
+    const pcy = p.y + CONFIG.PLAYER_H / 2;
+
+    for (const key in BLOCK_ACTIONS) {
+      const a = BLOCK_ACTIONS[key];
+      const id = Number(key);
+      const range = a.range || CONFIG.REACH || 5;
+      const R = Math.ceil(range) + 1;              // scan window around the player
+      const cx = Math.floor(pcx), cy = Math.floor(pcy);
+      for (let ty = cy - R; ty <= cy + R; ty++) {
+        for (let tx = cx - R; tx <= cx + R; tx++) {
+          if (Game.world.get(tx, ty) !== id) continue;
+          const dx = (tx + 0.5) - pcx, dy = (ty + 0.5) - pcy;
+          if (dx * dx + dy * dy > range * range) continue;
+          out.push({ tx, ty, id, label: a.label, action: a.action,
+                     dist: Math.abs(dx) + Math.abs(dy) });
+        }
+      }
+    }
+
+    // World position → screen rect, sitting just under the block. The width
+    // is estimated from the label length (NO measureText) so the rect input
+    // hit-tests is pixel-identical to the rect the renderer draws.
+    const btns = out.map((b) => {
+      const w = Math.max(90, b.label.length * 8 + 24);
+      const h = 30;
+      return { x: b.tx * TILE - ox + TILE / 2 - w / 2,
+               y: b.ty * TILE - oy + TILE + 4,
+               w, h, tx: b.tx, ty: b.ty, id: b.id,
+               label: b.label, action: b.action, dist: b.dist };
+    });
+    btns.sort((p, q) => p.dist - q.dist);          // nearest block's button first
+    // Nudge overlapping buttons downward (two chests side by side stay readable).
+    for (let i = 1; i < btns.length; i++) {
+      for (let j = 0; j < i; j++) {
+        const a = btns[j], b = btns[i];
+        if (b.x < a.x + a.w && b.x + b.w > a.x &&
+            b.y < a.y + a.h && b.y + b.h > a.y) b.y = a.y + a.h + 4;
+      }
+    }
+    return btns;
+  },
+
   /* Where the canvas-drawn touch buttons live, for the CURRENT screen
    * size. The renderer draws them, this file hit-tests them — one
    * layout function, so they can never drift apart. Sizes shrink on
@@ -141,6 +197,19 @@ const Input = {
             document.documentElement.requestFullscreen().catch(() => {});
           }
         } catch (err) { /* not allowed — stay windowed */ }
+      }
+
+      // Buttons that appear under activatable blocks (BLOCK_ACTIONS in
+      // blocks.js) — e.g. "Tap to open" below a chest. Tap = activate it,
+      // never mine the tile underneath.
+      if (e.button !== 2) {
+        for (const b of this.blockButtons()) {
+          if (e.clientX >= b.x && e.clientX <= b.x + b.w &&
+              e.clientY >= b.y && e.clientY <= b.y + b.h) {
+            b.action(b.tx, b.ty);
+            return;
+          }
+        }
       }
 
       // Chests: tap/click one to open or close its storage panel — that

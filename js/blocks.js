@@ -42,3 +42,26 @@ for (const b of BLOCKS) BLOCKS_IDS[b.key.toUpperCase()] = b.id;
 function blockDef(id)      { return BLOCKS[id] || BLOCKS[0]; }
 function blockIsSolid(id)  { return !!(BLOCKS[id] && BLOCKS[id].solid); }
 function blockName(id)     { return blockDef(id).name; }
+
+/* ---------------- Activatable blocks (MODULAR) ----------------
+ * Some blocks DO things when you press their button — and the button
+ * appears right below the block when you're close, so nobody has to
+ * hunt for the right tile. Future contraptions (doors, furnaces, signs,
+ * levers…) plug in with one entry here:
+ *
+ *   BLOCK_ACTIONS[blockId] = {
+ *     label:  "Tap to open",        // text shown on the button
+ *     range:  CONFIG.REACH,         // how close (tiles) for the button
+ *     action: (tx, ty) => { ... },  // runs when the button is tapped
+ *   }
+ *
+ * input.js computes the button rects (Input.blockButtons()) and
+ * hit-tests taps; renderer.js draws the exact same rects. Adding a new
+ * activatable block = adding one entry to this table. That's it! */
+const BLOCK_ACTIONS = {};
+
+BLOCK_ACTIONS[BLOCKS_IDS.CHEST] = {
+  label: "Tap to open",
+  range: CONFIG.REACH,                          // same reach as mining/placing
+  action: (tx, ty) => UI.toggleChest(tx, ty),   // opens / closes the chest panel
+};
