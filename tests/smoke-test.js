@@ -695,48 +695,48 @@ startSolo("Stasher");
 const cx2 = Math.floor(Game.player.x) + 3, cy2 = Math.floor(Game.player.y) - 1;
 UI.openChest(cx2, cy2);
 check("opening a chest creates it + panel opens",
-      Game.chests.has(cx2 + "," + cy2) && UI.isChestOpen());
-Game.chests.get(cx2 + "," + cy2)[0] = { id: ITEMS_IDS.APPLE, count: 5 };
+      Game.chests.has(chestKey(cx2, cy2)) && UI.isChestOpen());
+Game.chests.get(chestKey(cx2, cy2))[0] = { id: ITEMS_IDS.APPLE, count: 5 };
 UI._renderChest();
 UI.chestTake(0);
 check("take: chest stack → backpack",
       invCount(Game.inventory, ITEMS_IDS.APPLE) === 5 &&
-      !Game.chests.get(cx2 + "," + cy2)[0]);
+      !Game.chests.get(chestKey(cx2, cy2))[0]);
 UI.chestDeposit(0);
 check("deposit: backpack stack → chest",
       invCount(Game.inventory, ITEMS_IDS.APPLE) === 0 &&
-      Game.chests.get(cx2 + "," + cy2)[0].count === 5);
+      Game.chests.get(chestKey(cx2, cy2))[0].count === 5);
 UI.closeChest();
 check("closing hides the panel", !UI.isChestOpen());
 
 // breaking / blasting a chest spills its contents onto the ground
-Game.chests.get(cx2 + "," + cy2)[0] = { id: ITEMS_IDS.GOO, count: 3 };
+Game.chests.get(chestKey(cx2, cy2))[0] = { id: ITEMS_IDS.GOO, count: 3 };
 const dropsBefore = Game.drops.length;
 spillChest(cx2, cy2);
 check("spill: contents become drops + chest is gone",
-      Game.drops.length === dropsBefore + 1 && !Game.chests.has(cx2 + "," + cy2));
+      Game.drops.length === dropsBefore + 1 && !Game.chests.has(chestKey(cx2, cy2)));
 
 // save files carry chests; loading restores them
 let savedJson = null;
 localStorage.setItem = (k, v) => { savedJson = v; };
-Game.chests.set("10,10", new Array(CONFIG.CHEST_SLOTS).fill(null));
+Game.chests.set(chestKey(10, 10), new Array(CONFIG.CHEST_SLOTS).fill(null));
 saveWorld();
 const saved = savedJson ? JSON.parse(savedJson) : null;
 check("save file carries chests",
       saved && Array.isArray(saved.chests) && saved.chests.some((c) => c.x === 10 && c.y === 10));
-Game.chests.delete("10,10");
+Game.chests.delete(chestKey(10, 10));
 loadWorld(JSON.parse(savedJson));
-check("load restores chests", Game.chests.has("10,10"));
+check("load restores chests", Game.chests.has(chestKey(10, 10)));
 
 // chest messages: joiner→host (relayed) and host→joiner (applied)
 const relayedChest = [];
 Game.net = { isHost: true, conns: new Map(), broadcast(m) { relayedChest.push(m); } };
 handleNetMessage({ t: "chest", x: 7, y: 7, slots: new Array(CONFIG.CHEST_SLOTS).fill(null) });
 check("host stores joiner's chest change + relays it",
-      Game.chests.has("7,7") && relayedChest.some((m) => m.t === "chest" && m.x === 7));
+      Game.chests.has(chestKey(7, 7)) && relayedChest.some((m) => m.t === "chest" && m.x === 7));
 Game.net = { isHost: false, conns: new Map(), sendToHost() {}, broadcast() {} };
 handleNetMessage({ t: "chest", x: 8, y: 8, slots: null });   // chest removed
-check("joiner applies chest removal", !Game.chests.has("8,8"));
+check("joiner applies chest removal", !Game.chests.has(chestKey(8, 8)));
 
 // ---- "Tap to open" buttons (modular BLOCK_ACTIONS) ----
 check("BLOCK_ACTIONS: chest has an activate button",
@@ -762,6 +762,105 @@ UI.closeChest();
 Game.world.set(btx, bty, 0, true);
 Game.world.set(Math.floor(Game.player.x) + 20, Math.floor(Game.player.y), BLOCKS_IDS.CHEST, true);
 check("chest out of range shows no button", Input.blockButtons().length === 0);
+
+// ---- DOMAINS: pocket dimensions ----
+check("config: domain sizes exist",
+      CONFIG.DOMAIN_W > 0 && CONFIG.DOMAIN_H > 0 && CONFIG.DOMAIN_MAX_DEPTH === 3);
+check("blocks: domain + mirror ids",
+      BLOCKS_IDS.DOMAIN === 13 && BLOCKS_IDS.MIRROR === 14 &&
+      blockIsSolid(BLOCKS_IDS.DOMAIN) && blockDef(BLOCKS_IDS.MIRROR).hardness === Infinity &&
+      blockDef(BLOCKS_IDS.MIRROR).drop === null);
+check("BLOCK_ACTIONS: enter + exit buttons",
+      typeof BLOCK_ACTIONS[BLOCKS_IDS.DOMAIN].action === "function" &&
+      BLOCK_ACTIONS[BLOCKS_IDS.DOMAIN].label === "Enter domain" &&
+      BLOCK_ACTIONS[BLOCKS_IDS.MIRROR].label === "Exit domain");
+
+startSolo("Domainy");
+Game.net = null;   // pure solo — the chest-relay test above left a net stub behind
+Game.camera.x = Game.player.x - 16; Game.camera.y = Game.player.y - 12;
+const dbx = Math.floor(Game.player.x) + 2, dby = Math.floor(Game.player.y);
+Game.world.set(dbx, dby, BLOCKS_IDS.DOMAIN, true);
+const entryPos = { x: Game.player.x, y: Game.player.y };
+const dBtn = Input.blockButtons().find((b) => b.id === BLOCKS_IDS.DOMAIN);
+check("domain block shows 'Enter domain' button", !!dBtn);
+dBtn.action(dbx, dby);
+check("entering swaps to a domain scene",
+      Game.scene.type === "domain" && Game.scene.depth === 1 &&
+      Game.world === Game.domains.get("m:" + dbx + "," + dby) &&
+      Game.world !== Game.mainWorld);
+const dom = Game.world;
+check("player arrives beside the mirror on the floor",
+      Math.abs(Game.player.x - (dom.mirror.x + 1)) < 0.01 &&
+      Game.player.y === dom.floorY - CONFIG.PLAYER_H);
+check("domain has bedrock walls + grass floor + mirror",
+      dom.get(0, 10) === BLOCKS_IDS.BEDROCK &&
+      dom.get(dom.mirror.x, dom.floorY) === BLOCKS_IDS.GRASS &&
+      dom.get(dom.mirror.x, dom.mirror.y) === BLOCKS_IDS.MIRROR);
+check("deterministic: same id gives the same terrain",
+      JSON.stringify(makeDomain("m:1,1", 1, null).data) === JSON.stringify(makeDomain("m:1,1", 1, null).data));
+// build inside the domain — the edit lands in the DOMAIN, tagged with its scene
+sharedSet(dom.mirror.x + 3, dom.floorY - 1, BLOCKS_IDS.STONE);
+check("building in a domain records domain edits",
+      dom.edits.length === 1 &&
+      dom.get(dom.mirror.x + 3, dom.floorY - 1) === BLOCKS_IDS.STONE &&
+      worldForScene(dom.id) === dom && worldForScene("main") === Game.mainWorld);
+// the mirror shows "Exit domain" and returns you to where you stood
+const exitBtn = Input.blockButtons().find((b) => b.id === BLOCKS_IDS.MIRROR);
+check("mirror shows 'Exit domain' button", !!exitBtn);
+exitBtn.action(dom.mirror.x, dom.mirror.y);
+check("exiting returns to the overworld at the entry point",
+      Game.scene.type === "main" && Game.world === Game.mainWorld &&
+      Math.abs(Game.player.x - entryPos.x) < 0.01 && Math.abs(Game.player.y - entryPos.y) < 0.01);
+// depth limit: domains nest 3 deep, no further
+enterDomain(dbx, dby);                                            // depth 1
+const d1 = Game.world;
+Game.world.set(d1.mirror.x + 2, d1.floorY - 1, BLOCKS_IDS.DOMAIN, true);
+enterDomain(d1.mirror.x + 2, d1.floorY - 1);                      // depth 2
+const d2 = Game.world;
+Game.world.set(d2.mirror.x + 2, d2.floorY - 1, BLOCKS_IDS.DOMAIN, true);
+enterDomain(d2.mirror.x + 2, d2.floorY - 1);                      // depth 3
+const d3 = Game.world;
+check("domains nest 3 deep",
+      Game.scene.depth === 3 && Game.world === Game.domains.get(Game.scene.id) && d3.depth === 3);
+Game.world.set(d3.mirror.x + 2, d3.floorY - 1, BLOCKS_IDS.DOMAIN, true);
+enterDomain(d3.mirror.x + 2, d3.floorY - 1);                      // one too many!
+check("4th level is refused", Game.scene.depth === 3);
+// chest isolation: the same tile coords in a domain ≠ in the overworld
+const deepId = Game.scene.id;
+getChest(5, 6)[0] = { id: BLOCKS_IDS.DIRT, count: 9 };            // chest inside the pocket
+exitDomain();                                                      // back up one level
+getChest(5, 6)[0] = { id: BLOCKS_IDS.STONE, count: 3 };            // a DIFFERENT chest!
+check("domain chests don't collide between scenes",
+      getChest(5, 6)[0].count === 3 &&
+      Game.chests.get(deepId + ":5,6")[0].count === 9);
+// save while inside a domain → load restores the scene, pockets and edits
+let savedJson2 = null;
+const oldSet2 = localStorage.setItem;
+localStorage.setItem = (k, v) => { savedJson2 = v; };
+saveWorld();
+localStorage.setItem = oldSet2;
+const saved2 = JSON.parse(savedJson2);
+check("save carries domains + scene",
+      Array.isArray(saved2.domains) && saved2.domains.length >= 2 &&
+      saved2.scene.type === "domain" && typeof saved2.scene.id === "string");
+loadWorld(JSON.parse(savedJson2));
+check("load restores the domain scene + pocket world",
+      Game.scene.type === "domain" && Game.world === Game.domains.get(Game.scene.id) &&
+      Game.world !== Game.mainWorld);
+const reloadedD1 = Game.domains.get("m:" + dbx + "," + dby);
+check("load replays domain edits",
+      reloadedD1 && reloadedD1.get(reloadedD1.mirror.x + 3, reloadedD1.floorY - 1) === BLOCKS_IDS.STONE);
+// remote edits aimed at a domain land in THAT domain, not the overworld
+Game.scene = { type: "main" }; Game.world = Game.mainWorld; Game.sceneEntry = null;
+const targetDom = Game.domains.get("m:" + dbx + "," + dby);
+const tx5 = targetDom.mirror.x + 5, ty5 = targetDom.floorY - 1;
+const mainBefore = Game.mainWorld.get(tx5, ty5);
+Game.net = { isHost: true, conns: new Map(), broadcast: () => {} };
+handleNetMessage({ t: "edit", x: tx5, y: ty5, id: BLOCKS_IDS.COAL, scene: targetDom.id });
+Game.net = null;
+check("remote edit lands in the right scene",
+      targetDom.get(tx5, ty5) === BLOCKS_IDS.COAL &&
+      Game.mainWorld.get(tx5, ty5) === mainBefore);
 
 console.log(failures === 0 ? "\\nALL TESTS PASSED" : "\\n" + failures + " TEST(S) FAILED");
 globalThis.__failures = failures;

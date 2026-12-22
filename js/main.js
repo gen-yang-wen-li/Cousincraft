@@ -19,7 +19,13 @@ const Game = {
   mining: null,           // {x, y, progress: 0..1} | null
   bullets: [],            // projectiles from guns ({x,y,vx,vy,dmg,life,from,mine})
   tntFuses: new Map(),    // lit TNT: "x,y" → seconds left before BOOM
-  chests: new Map(),      // storage: "x,y" → [27 slots] of {id,count}|null
+  chests: new Map(),      // storage: "scene:x,y" → [27 slots] of {id,count}|null
+  // DOMAINS: Game.world always points at the scene you're standing in —
+  // the overworld (mainWorld) or one of these little pocket dimensions.
+  mainWorld: null,        // the overworld World
+  scene: { type: "main" },// {type:'main'} | {type:'domain', id, depth}
+  sceneEntry: null,       // where you stood before entering — exit puts you back
+  domains: new Map(),     // pocket dimensions: id → small World
   dayT: 0,                // 0..1 day/night phase
 
   remoteById: {},         // id → remote player (interpolated toward tx,ty)
@@ -97,6 +103,10 @@ function randomSeed() { return (Math.random() * 2 ** 31) | 0; }
 function makeWorldAndPlayer(seed, name) {
   Game.world = new World();
   Game.world.generate(seed);
+  Game.mainWorld = Game.world;          // the overworld — Game.world follows the scene
+  Game.scene = { type: "main" };
+  Game.sceneEntry = null;
+  Game.domains = new Map();
   Game.inventory = new Array(CONFIG.HOTBAR_SIZE).fill(null); // empty slots!
   Game.hunger = CONFIG.HUNGER_MAX;
   Game.starveAccum = 0;
@@ -111,6 +121,7 @@ function makeWorldAndPlayer(seed, name) {
   Game.bullets = [];
   Game.tntFuses = new Map();
   Game.chests = new Map();
+  if (typeof UI !== "undefined" && UI.isChestOpen && UI.isChestOpen()) UI.closeChest();
   Game.remoteHurtAt = {};
   Game.remoteById = {};
   Game.remotePlayers = [];
@@ -148,13 +159,16 @@ function saveWorld() {
     v: 2,
     date: Date.now(),
     mode: Game.net ? (Game.net.isHost ? "host" : "join") : "solo",
-    seed: Game.world.seed,
-    edits: Game.world.edits,            // [{x, y, id}, ...] terrain changes
+    seed: Game.mainWorld.seed,          // ALWAYS the overworld — you may be
+    edits: Game.mainWorld.edits,        // standing in a domain right now!
     player: { x: p.x, y: p.y, hp: p.hp },
     hunger: Game.hunger,
     inventory: Game.inventory,          // [{id, count} | null, ...] — even in multiplayer!
     selfBlocks: selfBlockList(),        // your platform blocks too!
     chests: chestList(),                // every chest and what's inside!
+    domains: domainList(),              // pocket dimensions (+ their edits)
+    scene: Game.scene.type === "main" ? { type: "main" } : { type: "domain", id: Game.scene.id },
+    sceneEntry: Game.sceneEntry,        // where you stood before entering a domain
   };
   const json = JSON.stringify(data);
 
@@ -265,7 +279,31 @@ function loadWorld(data, hostRoom) {
   // chests (save v2 carries them; older saves simply had none)
   for (const c of (data.chests || [])) {
     if (c && Number.isFinite(c.x) && Number.isFinite(c.y) && Array.isArray(c.slots))
-      Game.chests.set(c.x + "," + c.y, c.slots);
+      Game.chests.set(chestKey(c.x, c.y, c.scene || "main"), c.slots);
+  }
+
+  // domains: rebuild each pocket from its id (the terrain is deterministic!)
+  // and replay the edits players made inside it
+  for (const d of (data.domains || [])) {
+    if (!d || typeof d.id !== "string") continue;
+    const dom = makeDomain(d.id, d.depth || 1, d.parentId || null);
+    for (const e of (d.edits || []))
+      if (Number.isFinite(e.x) && Number.isFinite(e.y) && Number.isFinite(e.id))
+        dom.set(e.x, e.y, e.id, false);
+    Game.domains.set(d.id, dom);
+  }
+
+  // where were you when you saved — the overworld or inside a domain?
+  const s = data.scene;
+  if (s && s.type === "domain" && Game.domains.has(s.id)) {
+    const dom = Game.domains.get(s.id);
+    Game.scene = { type: "domain", id: s.id, depth: dom.depth };
+    Game.world = dom;                    // the save was made inside the pocket
+    Game.sceneEntry = data.sceneEntry || null;
+  } else {
+    Game.scene = { type: "main" };
+    Game.world = Game.mainWorld;
+    Game.sceneEntry = null;
   }
 
   Game.state = "playing";
@@ -339,8 +377,10 @@ function handleNetMessage(msg, conn) {
       case "hello":
         upsertRemote(conn.connectionId, msg.name);
         // send the world "recipe" so the newcomer matches our world
-        conn.send({ t: "welcome", seed: Game.world.seed, edits: Game.world.edits,
-                    self: hostSelfSummary(), chests: chestList() });
+        // NOTE: always the OVERWORLD's seed/edits — the host may be
+        // standing inside a domain right now (Game.world = the pocket!)
+        conn.send({ t: "welcome", seed: Game.mainWorld.seed, edits: Game.mainWorld.edits,
+                    self: hostSelfSummary(), chests: chestList(), domains: domainList() });
         UI.setRoomInfo("Room · " + (Game.net.conns.size + 1) + " players");
         break;
       case "hitmob": {
@@ -351,8 +391,11 @@ function handleNetMessage(msg, conn) {
       }
       case "drop": {
         // a joiner broke a block, tossed an item, or died — adopt their drop
-        if (!Game.drops.some((d) => d.id === msg.id))
-          Game.drops.push(makeDrop(msg.id, msg.itemId, msg.count, msg.x, msg.y));
+        if (!Game.drops.some((d) => d.id === msg.id)) {
+          const d = makeDrop(msg.id, msg.itemId, msg.count, msg.x, msg.y);
+          d.scene = msg.scene || "main";   // drops live in one scene
+          Game.drops.push(d);
+        }
         break;
       }
       case "dropgone": {
@@ -395,16 +438,26 @@ function handleNetMessage(msg, conn) {
         break;
       case "pos":
         upsertRemote(conn.connectionId, msg.name);
-        Object.assign(Game.remoteById[conn.connectionId], { tx: msg.x, ty: msg.y, dir: msg.dir, hp: msg.hp });
+        Object.assign(Game.remoteById[conn.connectionId], { tx: msg.x, ty: msg.y, dir: msg.dir, hp: msg.hp, scene: msg.scene || "main" });
         break;
-      case "edit":
-        Game.world.set(msg.x, msg.y, msg.id, true);  // record for late joiners
+      case "edit": {
+        // the edit may belong to a domain — apply it to THAT world
+        const w = worldForScene(msg.scene);
+        if (w) w.set(msg.x, msg.y, msg.id, true);    // record for late joiners
         Game.net.broadcast(msg);                     // relay to everyone else
         break;
+      }
       case "chest":
         // a joiner stashed/looted a chest — store it and relay to everyone
         applyChestMsg(msg);
         Game.net.broadcast(msg);
+        break;
+      case "domain":
+        // a joiner opened a brand-new domain — adopt it and tell everyone
+        if (typeof msg.id === "string" && !Game.domains.has(msg.id)) {
+          Game.domains.set(msg.id, makeDomain(msg.id, msg.depth || 1, msg.parentId || null));
+          Game.net.broadcast(msg);
+        }
         break;
     }
   } else {
@@ -416,6 +469,16 @@ function handleNetMessage(msg, conn) {
         for (const e of msg.edits) Game.world.set(e.x, e.y, e.id, true);
         for (const s of msg.self || []) setRemoteSelf(s.id, s.blocks);
         for (const c of msg.chests || []) applyChestMsg(c);
+        // rebuild the host's pocket dimensions — terrain is deterministic
+        // from the id, so only the edits travel in the message
+        for (const d of msg.domains || []) {
+          if (!d || typeof d.id !== "string" || Game.domains.has(d.id)) continue;
+          const dom = makeDomain(d.id, d.depth || 1, d.parentId || null);
+          for (const e of (d.edits || []))
+            if (Number.isFinite(e.x) && Number.isFinite(e.y) && Number.isFinite(e.id))
+              dom.set(e.x, e.y, e.id, true);
+          Game.domains.set(d.id, dom);
+        }
         Game.state = "playing";
         UI.showGame();
         UI.setRoomInfo("Room · joined");
@@ -430,21 +493,29 @@ function handleNetMessage(msg, conn) {
           seen[p.id] = true;
           if (myId && p.id === myId) { deleteRemote(p.id); continue; }  // that's me!
           upsertRemote(p.id, p.name);
-          Object.assign(Game.remoteById[p.id], { tx: p.x, ty: p.y, dir: p.dir, hp: p.hp, color: p.color });
+          Object.assign(Game.remoteById[p.id], { tx: p.x, ty: p.y, dir: p.dir, hp: p.hp, color: p.color, scene: p.scene || "main" });
         }
         // drop anyone who disappeared
         for (const id of Object.keys(Game.remoteById)) if (!seen[id]) deleteRemote(id);
         break;
       }
-      case "edit":
-        // recorded=true so a joiner's save file includes every change
-        Game.world.set(msg.x, msg.y, msg.id, true);
+      case "edit": {
+        // recorded=true so a joiner's save file includes every change.
+        // The edit may belong to a domain — apply it to THAT world.
+        const w = worldForScene(msg.scene);
+        if (w) w.set(msg.x, msg.y, msg.id, true);
         break;
+      }
       case "chest":
         // someone's chest changed — keep our copy in sync (and our save)
         applyChestMsg(msg);
         if (typeof UI !== "undefined" && UI.isChestOpen && UI.isChestOpen())
           UI._renderChest();
+        break;
+      case "domain":
+        // the host told us about a domain — build the empty pocket shell
+        if (typeof msg.id === "string" && !Game.domains.has(msg.id))
+          Game.domains.set(msg.id, makeDomain(msg.id, msg.depth || 1, msg.parentId || null));
         break;
       case "self":
         setRemoteSelf(msg.id, msg.blocks);
@@ -469,9 +540,14 @@ function handleNetMessage(msg, conn) {
         // shot (relayed back by the host) are ignored: I already have it.
         if (msg.from !== myNetId()) spawnNetBullet(msg.from, msg);
         break;
-      case "drops":
+      case "drops": {
         syncDropsFromHost(msg.arr, msg.gone);
+        // tag each drop with its scene (drops inside domains stay there)
+        const sceneById = {};
+        for (const s of msg.arr) if (s) sceneById[s.id] = s.scene || "main";
+        for (const d of Game.drops) d.scene = sceneById[d.id] || "main";
         break;
+      }
     }
   }
 }
@@ -519,9 +595,152 @@ function sharedSet(x, y, id) {
   // every mined/placed block!
   Game.world.set(x, y, id, !Game.net || Game.net.isHost);
   if (!Game.net) return;
-  const msg = { t: "edit", x, y, id };
+  const msg = { t: "edit", x, y, id, scene: sceneKey() };
   if (Game.net.isHost) Game.net.broadcast(msg);
   else Game.net.sendToHost(msg);
+}
+
+/* ---------------- DOMAINS (pocket dimensions) ----------------
+ * A Domain Block is a door to its own little world (CONFIG.DOMAIN_W ×
+ * CONFIG.DOMAIN_H). Game.world always points at the scene you're standing
+ * in — the overworld (Game.mainWorld) or one of these pockets — so
+ * physics, mining, lighting and rendering all "just work" inside one.
+ *
+ * Domain ids are built from the block's position and its parent:
+ *   overworld block at (12,34)     → "m:12,34"      (depth 1)
+ *   block at (5,6) inside that one → "m:12,34:5,6" (depth 2)
+ * Nesting stops at CONFIG.DOMAIN_MAX_DEPTH (3).
+ */
+
+/* Which scene are we in, as a string? "main" or a domain id. */
+function sceneKey() { return Game.scene.type === "main" ? "main" : Game.scene.id; }
+
+/* The world object for a scene key (used when applying remote edits). */
+function worldForScene(key) {
+  if (!key || key === "main") return Game.mainWorld;
+  return Game.domains.get(key) || null;
+}
+
+/* Tiny deterministic hash of a string → 0..1 (same id → same domain). */
+function hashStr(s) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0) / 4294967296;
+}
+
+/* Fill a domain pocket: bedrock walls + floor, a grass/dirt ground, a few
+ * trees, and the Domain Mirror (the way back out) standing in the middle. */
+function genDomainTerrain(dom, id) {
+  const { w, h, data } = dom;
+  const AIR = BLOCKS_IDS.AIR, GRASS = BLOCKS_IDS.GRASS, DIRT = BLOCKS_IDS.DIRT,
+        BED = BLOCKS_IDS.BEDROCK, WOOD = BLOCKS_IDS.WOOD, LEAVES = BLOCKS_IDS.LEAVES,
+        MIRROR = BLOCKS_IDS.MIRROR;
+  const floorY = h - 6;                 // the grass row everyone builds on
+  dom.floorY = floorY;
+  for (let x = 0; x < w; x++) {
+    for (let y = 0; y < h; y++) {
+      let b = AIR;
+      if (x < 2 || x >= w - 2 || y >= h - 2) b = BED;  // walls + bottom
+      else if (y === floorY) b = GRASS;
+      else if (y > floorY) b = DIRT;
+      data[y * w + x] = b;
+    }
+  }
+  // the mirror stands on the ground, mid-pocket — unbreakable, so no traps
+  const mx = Math.floor(w / 2);
+  dom.mirror = { x: mx, y: floorY - 1 };
+  data[dom.mirror.y * w + mx] = MIRROR;
+  // two trees, placed by the domain's own hash (same id → same trees)
+  for (let i = 0; i < 2; i++) {
+    const tx = 6 + Math.floor(hashStr(id + ":tree" + i) * (w - 12));
+    if (Math.abs(tx - mx) < 4) continue;               // keep the mirror clear
+    const th = 3 + Math.floor(hashStr(id + ":h" + i) * 2);
+    for (let k = 1; k <= th; k++) data[(floorY - k) * w + tx] = WOOD;
+    const cy = floorY - th;
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dy = -1; dy <= 1; dy++) {
+        const lx = tx + dx, ly = cy + dy;
+        if (lx >= 0 && lx < w && ly >= 0 && data[ly * w + lx] === AIR) data[ly * w + lx] = LEAVES;
+      }
+  }
+}
+
+/* Create a domain pocket World (terrain is deterministic from its id). */
+function makeDomain(id, depth, parentId) {
+  const dom = new World(CONFIG.DOMAIN_W, CONFIG.DOMAIN_H);
+  dom.id = id; dom.depth = depth; dom.parentId = parentId;
+  dom.mirror = { x: 0, y: 0 }; dom.floorY = CONFIG.DOMAIN_H - 6;  // genDomainTerrain fills these
+  genDomainTerrain(dom, id);
+  return dom;
+}
+
+/* All domains, for welcome messages and save files. Terrain is NOT saved —
+ * it's rebuilt from the id; only the edits players made travel. */
+function domainList() {
+  const out = [];
+  for (const dom of Game.domains.values())
+    out.push({ id: dom.id, depth: dom.depth, parentId: dom.parentId, edits: dom.edits });
+  return out;
+}
+
+/* Step through a Domain Block at (bx, by) — into a pocket dimension. */
+function enterDomain(bx, by) {
+  const scene = Game.scene;
+  const parentId = scene.type === "main" ? null : scene.id;
+  const depth = (scene.type === "main" ? 0 : scene.depth) + 1;
+  if (depth > CONFIG.DOMAIN_MAX_DEPTH) {
+    UI.showMessage("Domains only go " + CONFIG.DOMAIN_MAX_DEPTH + " deep!", 1800);
+    return;
+  }
+  const id = parentId ? parentId + ":" + bx + "," + by : "m:" + bx + "," + by;
+  let dom = Game.domains.get(id);
+  if (!dom) {
+    dom = makeDomain(id, depth, parentId);
+    Game.domains.set(id, dom);
+    if (Game.net) {
+      const msg = { t: "domain", id, depth, parentId };
+      if (Game.net.isHost) Game.net.broadcast(msg);
+      else Game.net.sendToHost(msg);
+    }
+  }
+  // remember where you stood — exiting the domain puts you back here
+  Game.sceneEntry = { x: Game.player.x, y: Game.player.y };
+  Game.scene = { type: "domain", id, depth };
+  Game.world = dom;                       // THE scene swap — everything reads Game.world
+  Game.mining = null;
+  if (typeof UI !== "undefined" && UI.isChestOpen && UI.isChestOpen()) UI.closeChest();
+  // step out beside the mirror, standing on the grass
+  Game.player.x = dom.mirror.x + 1;
+  Game.player.y = dom.floorY - CONFIG.PLAYER_H;
+  Game.player.vx = 0; Game.player.vy = 0;
+  updateCamera();
+  UI.showMessage("Welcome to your domain — build anything!", 2000);
+}
+
+/* Step back out through the Domain Mirror — to the scene you came from. */
+function exitDomain() {
+  const scene = Game.scene;
+  if (scene.type !== "domain") return;
+  const dom = Game.domains.get(scene.id);
+  if (!dom) {                            // safety: pocket vanished?? overworld it is
+    Game.scene = { type: "main" }; Game.world = Game.mainWorld; Game.sceneEntry = null;
+    return;
+  }
+  if (typeof UI !== "undefined" && UI.isChestOpen && UI.isChestOpen()) UI.closeChest();
+  const parent = dom.parentId ? Game.domains.get(dom.parentId) : null;
+  if (parent) {
+    Game.world = parent;
+    Game.scene = { type: "domain", id: dom.parentId, depth: dom.depth - 1 };
+  } else {
+    Game.world = Game.mainWorld;
+    Game.scene = { type: "main" };
+  }
+  const e = Game.sceneEntry;             // back to where you stood before entering
+  if (e) { Game.player.x = e.x; Game.player.y = e.y; Game.player.vx = 0; Game.player.vy = 0; }
+  Game.sceneEntry = null;
+  Game.mining = null;
+  updateCamera();
+  UI.showMessage(Game.scene.type === "main" ? "Back to the overworld!" : "Back to the domain above!", 1500);
 }
 
 /* ---------------- TNT ----------------
@@ -608,8 +827,14 @@ function explodeTNT(tx, ty) {
  * blowing up a chest spills its contents onto the ground. */
 
 /* The chest's slot array — created empty on first touch. */
+/* Chest keys are scene-prefixed ("main:12,34" or "m:12,34:5,6") so a chest
+ * inside a domain never collides with a chest at the same tile outside. */
+function chestKey(x, y, scene) {
+  return (scene || sceneKey()) + ":" + x + "," + y;
+}
+
 function getChest(x, y) {
-  const key = x + "," + y;
+  const key = chestKey(x, y);
   if (!Game.chests.has(key))
     Game.chests.set(key, new Array(CONFIG.CHEST_SLOTS).fill(null));
   return Game.chests.get(key);
@@ -618,19 +843,20 @@ function getChest(x, y) {
 /* Store chest contents locally AND send them to everyone.
  * slots = null means "this chest is gone". */
 function pushChest(x, y, slots) {
-  const key = x + "," + y;
+  const key = chestKey(x, y);
   if (slots) Game.chests.set(key, slots);
   else Game.chests.delete(key);
   if (!Game.net) return;
-  const msg = { t: "chest", x, y, slots: slots || null };
+  const msg = { t: "chest", x, y, slots: slots || null, scene: sceneKey() };
   if (Game.net.isHost) Game.net.broadcast(msg);
   else Game.net.sendToHost(msg);
 }
 
 /* Empty a chest onto the ground as item entities, then forget it. */
 function spillChest(x, y) {
-  const slots = Game.chests.get(x + "," + y);
-  Game.chests.delete(x + "," + y);
+  const key = chestKey(x, y);
+  const slots = Game.chests.get(key);
+  Game.chests.delete(key);
   pushChest(x, y, null);
   if (!slots) return;
   for (const s of slots) if (s) spawnDrop(x + 0.5, y + 0.5, s.id, s.count);
@@ -640,8 +866,10 @@ function spillChest(x, y) {
 function chestList() {
   const out = [];
   for (const [key, slots] of Game.chests) {
-    const parts = key.split(",");
-    out.push({ x: Number(parts[0]), y: Number(parts[1]), slots });
+    // key = "scene:x,y" — split at the LAST colon (domain ids contain colons)
+    const ci = key.lastIndexOf(":");
+    const parts = key.slice(ci + 1).split(",");
+    out.push({ x: Number(parts[0]), y: Number(parts[1]), slots, scene: key.slice(0, ci) });
   }
   return out;
 }
@@ -649,8 +877,9 @@ function chestList() {
 /* Apply a {t:'chest'} message (host relays, joiners receive). */
 function applyChestMsg(msg) {
   if (!Number.isFinite(msg.x) || !Number.isFinite(msg.y)) return;
-  if (Array.isArray(msg.slots)) Game.chests.set(msg.x + "," + msg.y, msg.slots);
-  else Game.chests.delete(msg.x + "," + msg.y);
+  const key = chestKey(msg.x, msg.y, msg.scene || "main");
+  if (Array.isArray(msg.slots)) Game.chests.set(key, msg.slots);
+  else Game.chests.delete(key);
 }
 
 /* ---------------- mining & placing ---------------- */
@@ -1146,10 +1375,11 @@ function spawnDrop(x, y, itemId, count, vx = 0, vy = 0, id = null) {
   if (id == null) id = makeEntityId(Game.net && !Game.net.isHost ? "j" : "h");
   const d = makeDrop(id, itemId, count, x, y);
   d.vx = vx; d.vy = vy;
+  d.scene = sceneKey();          // drops belong to the scene they were dropped in
   Game.drops.push(d);
   // in multiplayer, tell the host so every client sees the new drop
   if (Game.net && !Game.net.isHost)
-    Game.net.sendToHost({ t: "drop", id, x, y, itemId, count });
+    Game.net.sendToHost({ t: "drop", id, x, y, itemId, count, scene: d.scene });
   return d;
 }
 
@@ -1200,6 +1430,7 @@ function updatePickups() {
   for (let i = Game.drops.length - 1; i >= 0; i--) {
     const d = Game.drops[i];
     if (d.grace > 0) continue;   // freshly thrown — give it a moment
+    if ((d.scene || "main") !== sceneKey()) continue;  // lives in another dimension
     if (!rectsOverlap(p.x, p.y, p.w, p.h, d.x - 0.2, d.y - 0.2,
                       d.w + 0.4, d.h + 0.4)) continue;
     if (!invFits(Game.inventory, d.itemId, d.count)) continue;  // bag full — leave it
@@ -1316,6 +1547,12 @@ function update(dt) {
     if (Game.deathTimer <= 0) {
       p.x = Game.spawn.x; p.y = Game.spawn.y;
       p.vx = 0; p.vy = 0; p.hp = CONFIG.MAX_HP; p.dead = false;
+      // died inside a domain? You respawn in the overworld — swap back
+      if (Game.scene.type === "domain") {
+        Game.scene = { type: "main" };
+        Game.world = Game.mainWorld;
+        Game.sceneEntry = null;
+      }
       UI.hideMessage();
     }
   } else {
@@ -1348,7 +1585,9 @@ function update(dt) {
   updateBullets(dt);   // EVERY client flies its own copy of every bullet
 
   if (!Game.net || Game.net.isHost) {
-    updateMobs(dt);
+    // Mobs only live in the overworld — they PAUSE while you're inside a
+    // domain (they'll resume exactly where they were when you return)
+    if (Game.scene.type === "main") updateMobs(dt);
     updateDrops(dt);
     for (const m of Game.mobs) {
       // touch damage to ME (passive mobs like cows deal 0)
@@ -1413,17 +1652,19 @@ function update(dt) {
         if (Game.net.conns.size > 0) {
           const arr = [{
             id: "host", name: p.name, x: p.x, y: p.y,
-            dir: p.dir, hp: p.hp, color: p.color,
+            dir: p.dir, hp: p.hp, color: p.color, scene: sceneKey(),
           }];
-          for (const r of Game.remotePlayers) arr.push({ id: r.id, name: r.name, x: r.x, y: r.y, dir: r.dir, hp: r.hp, color: r.color });
+          for (const r of Game.remotePlayers) arr.push({ id: r.id, name: r.name, x: r.x, y: r.y, dir: r.dir, hp: r.hp, color: r.color, scene: r.scene || "main" });
           Game.net.broadcast({ t: "players", arr });
           Game.net.broadcast({ t: "mobs", arr: Game.mobs.map(mobSnapshot),
                                gone: Game.goneMobIds.splice(0) });
           // `gone` = drops culled since last send (sent-and-cleared, so it stays tiny)
-          Game.net.broadcast({ t: "drops", arr: Game.drops.map(dropSnapshot), gone: Game.goneDropIds.splice(0) });
+          Game.net.broadcast({ t: "drops", arr: Game.drops.map((d) => {
+            const s = dropSnapshot(d); s.scene = d.scene || "main"; return s;  // drops know their scene
+          }), gone: Game.goneDropIds.splice(0) });
         }
       } else {
-        Game.net.sendToHost({ t: "pos", id: "me", name: p.name, x: p.x, y: p.y, dir: p.dir, hp: p.hp });
+        Game.net.sendToHost({ t: "pos", id: "me", name: p.name, x: p.x, y: p.y, dir: p.dir, hp: p.hp, scene: sceneKey() });
       }
     }
   }

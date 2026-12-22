@@ -32,6 +32,14 @@ const BLOCKS = [
   { id: 10, key: "torch",   name: "Torch",    color: "#ffb340",     shade: "#e09020",     solid: false, hardness: 0.1,      drop: 10,     light: 1 },
   { id: 11, key: "tnt",     name: "TNT",      color: "#c0392b",     shade: "#a93226",     solid: true,  hardness: 0.2,      drop: 11 },
   { id: 12, key: "chest",   name: "Chest",    color: "#8a5a2b",     shade: "#6f4518",     solid: true,  hardness: 0.4,      drop: 12 },
+  // DOMAIN: a door to a pocket dimension! Stand close and tap "Enter
+  // domain" to slip into your own little world to build in. Domain Blocks
+  // placed INSIDE a domain open subdomains — up to 3 deep.
+  { id: 13, key: "domain",  name: "Domain Block", color: "#8e44ad", shade: "#6c3483",     solid: true,  hardness: 0.3,      drop: 13 },
+  // MIRROR: the way BACK out — generated inside every domain where you
+  // arrive. Unbreakable (hardness Infinity, no drop) so you can never
+  // get trapped without a way home!
+  { id: 14, key: "mirror",  name: "Domain Mirror", color: "#48c9b0", shade: "#3ba691",    solid: true,  hardness: Infinity, drop: null },
 ];
 
 /* Named id lookup so other files never hard-code numbers: BLOCKS_IDS.STONE === 3 */
@@ -64,4 +72,19 @@ BLOCK_ACTIONS[BLOCKS_IDS.CHEST] = {
   label: "Tap to open",
   range: CONFIG.REACH,                          // same reach as mining/placing
   action: (tx, ty) => UI.toggleChest(tx, ty),   // opens / closes the chest panel
+};
+
+BLOCK_ACTIONS[BLOCKS_IDS.DOMAIN] = {
+  label: "Enter domain",
+  range: CONFIG.REACH,
+  // main.js swaps the whole scene into this block's pocket dimension.
+  // (tx, ty) name the pocket: the same block position always opens the
+  // same domain — build in it, break the block, place it again: same world!
+  action: (tx, ty) => enterDomain(tx, ty),
+};
+
+BLOCK_ACTIONS[BLOCKS_IDS.MIRROR] = {
+  label: "Exit domain",
+  range: CONFIG.REACH,
+  action: () => exitDomain(),                   // back to where you came from
 };

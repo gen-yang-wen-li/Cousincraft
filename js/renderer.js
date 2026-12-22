@@ -247,6 +247,30 @@ const Renderer = {
           ctx.fillRect(px + TILE * 0.81, py, Math.max(1, TILE * 0.07), TILE);
           ctx.fillStyle = '#f1c40f';
           ctx.fillRect(px + TILE * 0.42, py + TILE * 0.38, TILE * 0.16, TILE * 0.18);
+        } else if (typeof BLOCKS_IDS !== 'undefined' && id === BLOCKS_IDS.DOMAIN) {
+          // Domain Block: a purple portal — dark frame, glowing swirl inside.
+          ctx.fillStyle = ((x + y) & 1) ? def.color : def.shade;
+          ctx.fillRect(px, py, TILE, TILE);
+          ctx.fillStyle = '#d2b4de';
+          ctx.beginPath();
+          ctx.arc(px + TILE / 2, py + TILE / 2, TILE * 0.3, 0, 6.283);
+          ctx.fill();
+          ctx.fillStyle = '#6c3483';
+          ctx.beginPath();
+          ctx.arc(px + TILE / 2, py + TILE / 2, TILE * 0.16, 0, 6.283);
+          ctx.fill();
+        } else if (typeof BLOCKS_IDS !== 'undefined' && id === BLOCKS_IDS.MIRROR) {
+          // Domain Mirror: the way back out — teal portal, bright core.
+          ctx.fillStyle = ((x + y) & 1) ? def.color : def.shade;
+          ctx.fillRect(px, py, TILE, TILE);
+          ctx.fillStyle = '#e8f6f3';
+          ctx.beginPath();
+          ctx.arc(px + TILE / 2, py + TILE / 2, TILE * 0.3, 0, 6.283);
+          ctx.fill();
+          ctx.fillStyle = '#48c9b0';
+          ctx.beginPath();
+          ctx.arc(px + TILE / 2, py + TILE / 2, TILE * 0.16, 0, 6.283);
+          ctx.fill();
         } else if (typeof BLOCKS_IDS !== 'undefined' && id === BLOCKS_IDS.TORCH) {
           // Torch: a little stick with a flickering flame (no full-tile
           // square — you can see the wall behind it).
@@ -352,8 +376,12 @@ const Renderer = {
     const TILE = CONFIG.TILE;
     const drops = game.drops;
     if (!drops) return;               // drops array may not exist yet
+    // Drops belong to one scene each — only draw the ones where WE are.
+    const curScene = game.scene && game.scene.type === 'main' ? 'main'
+                   : (game.scene ? game.scene.id : 'main');
 
     for (const d of drops) {
+      if ((d.scene || 'main') !== curScene) continue;  // another dimension!
       // Dim drops in dark places too (faint silhouette, never invisible).
       ctx.globalAlpha = 0.25 + 0.75 * this.lightAt(game, Math.floor(d.x), Math.floor(d.y));
       const w = (d.w || 0.5) * TILE;
@@ -473,6 +501,9 @@ const Renderer = {
     const TILE = CONFIG.TILE;
     const mobs = game.mobs;
     if (!mobs) return;
+    // Mobs only exist in the overworld — while inside a domain there are
+    // none to draw (their coordinates would be meaningless here).
+    if (game.scene && game.scene.type !== 'main') return;
 
     for (const m of mobs) {
       if (m.hp <= 0) continue;                      // dead — main.js sweeps them
@@ -585,6 +616,10 @@ const Renderer = {
   _drawPlayers(ctx, game, ox, oy) {
     const TILE = CONFIG.TILE;
     const p = game.player;
+    // Remote players in OTHER scenes (a domain, or the overworld while we're
+    // in a pocket) are not drawn — their coordinates mean nothing here.
+    const curScene = game.scene && game.scene.type === 'main' ? 'main'
+                   : (game.scene ? game.scene.id : 'main');
 
     // Your own player (no floating name — the HUD already shows it).
     // You are ALWAYS fully visible: the light map floods from your tile.
@@ -598,6 +633,7 @@ const Renderer = {
     if (game.remotePlayers) {
       for (const r of game.remotePlayers) {
         if (r.hp !== undefined && r.hp <= 0) continue; // dead — skip
+        if ((r.scene || 'main') !== curScene) continue; // they're elsewhere
         ctx.globalAlpha = 0.25 + 0.75 * this.lightAt(game, Math.floor(r.x), Math.floor(r.y));
         this._drawOne(ctx, r.x * TILE - ox, r.y * TILE - oy,
                       CONFIG.PLAYER_W * TILE, CONFIG.PLAYER_H * TILE,

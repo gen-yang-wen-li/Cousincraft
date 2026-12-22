@@ -130,6 +130,30 @@ hunger) but still food; chicken and beef fill you right up.
 - Chests sync between players like terrain edits, and **save files carry
   every chest** with its contents.
 
+### 🌀 Domains — your own pocket world!
+
+- **Craft**: iron ×3 + coal ×2 → **1 Domain Block**, then place it anywhere.
+- Stand close and an **Enter domain** button appears below the block — tap
+  it to slip into your own little pocket dimension (60×40 tiles) and build
+  whatever you like in it: houses, arenas, farms…
+- Every domain has a **Domain Mirror** (the teal portal) standing in the
+  middle. It is **unbreakable**, so you can never get stranded! Stand close
+  and an **Exit domain** button appears — tap it to return to the exact spot
+  you were standing on before you entered.
+- **Subdomains**: place a Domain Block *inside* a domain and it opens a
+  smaller world inside that world — up to **3 levels deep**. Every level has
+  its own mirror leading back up one level.
+- The same block position always opens the same domain: break the block,
+  carry it with you, place it again — your builds are still waiting inside.
+- Domains are **mobs-free**: nothing chases you in there (overworld mobs
+  simply pause while you're away and resume where they were).
+- In multiplayer, domains sync: a new pocket is adopted by the host and
+  announced to everyone. Terrain is generated **deterministically from the
+  domain's id**, so only the *edits* players make inside travel over the
+  network — and every edit/drop/chest message is tagged with its scene.
+- **Save files carry every domain** (id + edits), plus which scene you were
+  standing in when you saved — save inside a domain and you load back into it.
+
 ### ⚔️ PVP — careful, friendly fire!
 
 In multiplayer your swing (`F` / tap-and-hold) hits the nearest **mob OR
@@ -268,7 +292,8 @@ Solo testing proves the feature works — it proves nothing about agreement.
 
 | State | Authority | What the other side does |
 |---|---|---|
-| World terrain edits | Host records + relays | Clients apply `{t:'edit'}` |
+| World terrain edits | Host records + relays | Clients apply `{t:'edit'}` (tagged with `scene`) |
+| Domains (pocket dimensions) | Host adopts + rebroadcasts `{t:'domain'}` | Clients build the pocket shell; terrain is deterministic from the id, only edits travel |
 | Mobs (physics, damage, deaths) | **Host** | Clients only draw + glide; damage is REQUESTED via `{t:'hitmob'}` |
 | Drop physics + cleanup | **Host** | Clients draw + glide; pickup is local, trusted |
 | Your own player position | You | Host relays to everyone (`{t:'pos'}`) |

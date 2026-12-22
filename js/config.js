@@ -76,6 +76,11 @@ const CONFIG = {
 
   // ---- Chests ----
   CHEST_SLOTS: 27,        // storage slots per chest (3 rows of 9)
+  // DOMAINS: pocket dimensions you can build inside. Each Domain Block
+  // opens its own little world; subdomains nest up to DOMAIN_MAX_DEPTH deep.
+  DOMAIN_W: 60,           // pocket width in tiles
+  DOMAIN_H: 40,           // pocket height in tiles
+  DOMAIN_MAX_DEPTH: 3,    // overworld → domain → subdomain → deeper subdomain
 };
 
 /* handy shortcuts used everywhere else */

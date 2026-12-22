@@ -7,9 +7,11 @@
  * ============================================================ */
 
 class World {
-  constructor() {
-    this.w = CONFIG.WORLD_W;
-    this.h = CONFIG.WORLD_H;
+  // No arguments = the big overworld. Domains pass their own size
+  // (CONFIG.DOMAIN_W × CONFIG.DOMAIN_H) to make a little pocket world.
+  constructor(w, h) {
+    this.w = w || CONFIG.WORLD_W;
+    this.h = h || CONFIG.WORLD_H;
     this.data = new Uint8Array(this.w * this.h);
     this.edits = [];   // [{x, y, id}, ...] — every change made in this session
     this.seed = 0;
