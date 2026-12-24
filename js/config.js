@@ -65,6 +65,14 @@ const CONFIG = {
   PEER_PREFIX: "cousincraft-v1-",   // all room ids start with this
   NET_SEND_HZ: 10,                  // how often positions are sent (per second)
 
+  // Optional ICE servers for the WebRTC handshake. Left empty, PeerJS uses
+  // its free cloud STUN/TURN — which is often broken and fails behind strict
+  // NATs (symmetric NAT, CGNAT). For reliable internet play, run your own
+  // TURN server (e.g. coturn on a cheap VPS) and paste it here:
+  //   ICE_SERVERS: [{ urls: "turn:myserver.example.com:3478",
+  //                  username: "user", credential: "pass" }],
+  ICE_SERVERS: null,
+
   // ---- inventory ----
   HOTBAR_SIZE: 9,         // hotbar slots — they all start EMPTY,
                           // you fill them by mining/looting/crafting

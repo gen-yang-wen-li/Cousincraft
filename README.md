@@ -36,6 +36,15 @@ open the address it shows. Playing online? Chrome on Android is the best bet.
 Everyone needs internet, but only the host's machine simulates the world
 state for newcomers; after joining, everyone sees the same blocks.
 
+**Joiner stuck at "Knocking on room…"?** The handshake with the matchmaking
+server worked, but the *direct* peer-to-peer path failed — almost always a
+NAT/firewall issue (symmetric NAT or carrier CGNAT on phone networks are the
+usual culprits; PeerJS's free TURN relay is unreliable). The game now retries
+automatically and tells you when it's blocked instead of hanging silently.
+If it never connects over the internet (but works on the same Wi-Fi), you
+need a real TURN relay: run `coturn` on any cheap VPS and put it in
+`CONFIG.ICE_SERVERS` in `js/config.js` — see the comment there.
+
 ## 🎮 Controls
 
 **Desktop (keyboard + mouse):**

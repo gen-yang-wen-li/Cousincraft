@@ -31,11 +31,18 @@ class Network {
 
   static validRoom(code) { return /^[A-Za-z0-9]{3,12}$/.test(code); }
 
+  // Optional custom ICE servers (e.g. your own TURN relay). Empty/null =
+  // PeerJS defaults (their free cloud STUN/TURN — often broken; see README).
+  static peerOptions() {
+    return (CONFIG.ICE_SERVERS && CONFIG.ICE_SERVERS.length)
+      ? { config: { iceServers: CONFIG.ICE_SERVERS } } : {};
+  }
+
   /* ---------- HOST ---------- */
   host(roomCode) {
     this.isHost = true;
     const id = CONFIG.PEER_PREFIX + roomCode.toUpperCase();
-    this.peer = new Peer(id);
+    this.peer = new Peer(id, Network.peerOptions());
 
     this.peer.on("open", () => {
       this.status(`Room "${roomCode.toUpperCase()}" is live — share the code!`);
@@ -61,33 +68,83 @@ class Network {
     });
   }
 
-  /* ---------- JOINER ---------- */
+  /* ---------- JOINER ----------
+   * Knocking is NOT fire-and-forget: WebRTC can fail silently (ICE gets
+   * stuck behind NAT/firewalls with no error at all). So we watchdog the
+   * handshake, watch the ICE state, and RETRY until we're in. This also
+   * covers "host started later" and "host re-hosted after a crash". */
   join(roomCode) {
     this.isHost = false;
-    this.peer = new Peer();   // random id for us
+    this._room = roomCode.toUpperCase();
+    this._knockTries = 0;
+    this._knockTimer = null;
+    this._retryTimer = null;
 
-    this.peer.on("open", () => {
-      const target = CONFIG.PEER_PREFIX + roomCode.toUpperCase();
-      this.status(`Knocking on room "${roomCode.toUpperCase()}"…`);
-      const conn = this.peer.connect(target, { reliable: true });
-      this.conn = conn;
+    this.peer = new Peer(Network.peerOptions());   // random id for us
 
-      conn.on("open", () => {
-        this.status("Connected!");
-        // say hello so the host knows our name (send it over the wire!)
-        conn.send({ t: "hello", name: this.myName });
-      });
-      conn.on("data", (d) => {
-        if (this.onMsg) this.onMsg(d, conn);
-      });
-      conn.on("close", () => {
-        if (this.onHostLost) this.onHostLost();
-      });
-    });
+    this.peer.on("open", () => this.knock());
 
     this.peer.on("error", (e) => {
-      this.status(netErrorMessage(e), true);
+      if (netIsRetryable(e)) {
+        // host not up yet (or matchmaking hiccup) — keep knocking
+        this.status(netErrorMessage(e) + " Retrying…", true);
+        this.scheduleRetry();
+      } else {
+        this.status(netErrorMessage(e), true);
+      }
     });
+  }
+
+  knock() {
+    const target = CONFIG.PEER_PREFIX + this._room;
+    this._knockTries++;
+    this.status(`Knocking on room "${this._room}"… (attempt ${this._knockTries})`);
+
+    const conn = this.peer.connect(target, { reliable: true });
+    this.conn = conn;
+
+    conn.on("open", () => {
+      clearTimeout(this._knockTimer);
+      this._retryTimer = null;
+      this.status("Connected!");
+      // say hello so the host knows our name (send it over the wire!)
+      conn.send({ t: "hello", name: this.myName });
+    });
+
+    // WebRTC gives us a real answer here: "failed" = NAT/firewall blocked
+    // the direct path. Without this we'd sit on "Knocking…" forever.
+    conn.on("iceStateChanged", (st) => {
+      if (st === "failed") {
+        this.status("Can't reach the host directly (blocked by NAT/firewall). Retrying…", true);
+        this.scheduleRetry();
+      }
+    });
+
+    conn.on("data", (d) => {
+      if (this.onMsg) this.onMsg(d, conn);
+    });
+    conn.on("close", () => {
+      if (this.onHostLost) this.onHostLost();
+    });
+
+    // Watchdog: PeerJS sometimes NEVER fires an error when ICE stalls.
+    // If we're not connected after 15s, honestly say so and try again.
+    clearTimeout(this._knockTimer);
+    this._knockTimer = setTimeout(() => {
+      if (!conn.open) {
+        this.status("Host not answering after 15s — is it still online? Retrying…", true);
+        this.scheduleRetry();
+      }
+    }, 15000);
+  }
+
+  scheduleRetry() {
+    if (this._retryTimer) return;   // one retry at a time
+    this._retryTimer = setTimeout(() => {
+      this._retryTimer = null;
+      if (this.conn) { try { this.conn.close(); } catch (e) { /* already dead */ } }
+      this.knock();
+    }, 4000);
   }
 
   /* Send helpers */
@@ -111,4 +168,11 @@ function netErrorMessage(e) {
     case "browser-incompatible": return "This browser can't do WebRTC multiplayer (try Chrome/Edge/Firefox).";
     default: return "Multiplayer error: " + (e ? e.type : "unknown");
   }
+}
+
+// Errors worth knocking again: the host might simply not be up yet,
+// or the matchmaking server had a hiccup. Everything else is fatal.
+function netIsRetryable(e) {
+  return !!e && (e.type === "peer-unavailable" || e.type === "network" ||
+                 e.type === "server-error" || e.type === "socket-closed");
 }
