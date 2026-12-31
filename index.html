@@ -191,8 +191,30 @@
         // POLL for updates every 60 seconds (and once more when the tab
         // regains focus, since GitHub Pages may serve a cached sw.js).
         setInterval(() => reg.update().catch(() => {}), 60000);
+
+        /* version.json — stamped by CI on EVERY push, so even deploys that
+           don't touch sw.js announce themselves via the update bar. */
+        let knownBuild = null;
+        const fetchBuild = async () => {
+          try {
+            const res = await fetch('./version.json', { cache: 'no-store' });
+            return (await res.json()).build;
+          } catch { return null; }   // offline — nothing to announce
+        };
+        knownBuild = await fetchBuild();   // baseline = whatever is live RIGHT NOW
+
+        const pollVersion = async () => {
+          const b = await fetchBuild();
+          if (!b) return;
+          if (!knownBuild) { knownBuild = b; return; }  // baseline wasn't available yet
+          if (b !== knownBuild) showUpdateBar();
+        };
+        setInterval(pollVersion, 60000);
         document.addEventListener('visibilitychange', () => {
-          if (document.visibilityState === 'visible') reg.update().catch(() => {});
+          if (document.visibilityState === 'visible') {
+            reg.update().catch(() => {});
+            pollVersion();
+          }
         });
       } catch (err) {
         console.error('ServiceWorker registration failed:', err);

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cousincraft-v2';
+const CACHE_NAME = 'cousincraft-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -43,25 +43,20 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  // Do not cache external requests (e.g. PeerJS signaling / STUN servers)
-  if (url.origin !== location.origin) {
-    return;
-  }
+  // External requests (PeerJS signaling / STUN servers) — leave alone.
+  if (url.origin !== location.origin) return;
+  if (event.request.method !== 'GET') return;
 
+  // NETWORK-FIRST: always try the network so a reload picks up fresh
+  // code immediately; the cache is only an OFFLINE fallback. This means
+  // pushes are picked up on reload even when sw.js itself didn't change.
   event.respondWith(
-    caches.match(event.request).then((cachedResponse) => {
-      if (cachedResponse) {
-        // Return cached response, but update cache in background
-        fetch(event.request).then((networkResponse) => {
-          if (networkResponse && networkResponse.status === 200) {
-            caches.open(CACHE_NAME).then((cache) => {
-              cache.put(event.request, networkResponse);
-            });
-          }
-        }).catch(() => {});
-        return cachedResponse;
-      }
-      return fetch(event.request);
-    })
+    fetch(event.request)
+      .then((response) => {
+        const copy = response.clone();
+        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy)).catch(() => {});
+        return response;
+      })
+      .catch(() => caches.match(event.request))
   );
 });
