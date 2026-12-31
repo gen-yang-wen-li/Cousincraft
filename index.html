@@ -5,7 +5,7 @@
 <!-- viewport-fit + user-scalable=no = good for Android fullscreen -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Cousincraft</title>
-<link rel="stylesheet" href="css/style.css?v=26">
+<link rel="stylesheet" href="css/style.css?v=27">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#12161e">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -38,7 +38,7 @@
 
   <details class="help">
     <summary>How to play</summary>
-    <p><b>Desktop:</b> A/D or ←/→ move · Space/W jump · hold Left-click to mine (or attack slimes!) · Right-click to place · 1-9 or scroll to pick slot · <b>E/I</b> inventory · <b>C</b> crafting · <b>Q</b> eat · <b>F</b> swing at nearest mob <u>or player</u> (friendly fire!) · <b>R</b> drop an item (give it to a friend!) · <b>P</b> or 💾 saves your world.</p>
+    <p><b>Desktop:</b> A/D or ←/→ move · Space/W jump · hold Left-click to mine (or attack slimes!) · Right-click to place · 1-9 or scroll to pick slot · <b>E/I</b> inventory · <b>C</b> crafting · <b>Q</b> eat · <b>F</b> swing at nearest mob <u>or player</u> (friendly fire!) · <b>R</b> drop an item (give it to a friend!) · <b>P</b> or 💾 saves your world · <b>Esc</b> or ⏸ opens the pause menu — where you can <b>End world</b> (host) or <b>Leave world</b> (joiner) and close the connection cleanly.</p>
     <p><b>Chat:</b> press <b>T</b> (or <b>Enter</b>) to talk to your friends in the room — type, then <b>Enter</b> to send, <b>Esc</b> to cancel. On phones, tap 💬. Messages float above the world for a few seconds.</p>
     <p><b>Save/Load:</b> press <b>P</b> (or tap 💾) to download your world — terrain, your spot, health, food and <i>everything in your backpack</i> — as a file. Works in <b>every mode</b>, phones included. On the menu, <b>📂 Load world from file</b> reads a save back (it starts as a solo world; friends re-join with a fresh room code).</p>
     <p><b>Mobs:</b> 🟢 slimes &amp; 🧟 zombies hunt at <i>night</i>; 🐔 chickens &amp; 🐮 cows wander by <i>day</i> (they never fight back). If you die, your items spill on the ground — run them down fast!</p>
@@ -54,6 +54,8 @@
   <div id="hungerbar"><div id="hungerfill"></div><span id="hugertext"></span></div>
   <div id="roominfo"></div>
   <button id="btn-save" class="savebtn" title="Save world (P)">💾</button>
+  <button id="btn-pause" class="savebtn pausebtn" title="Pause menu (Esc)">⏸</button>
+  <button id="btn-tutorial" class="savebtn tutbtn" title="Show the tutorial">📖 Tutorial</button>
   <div id="hotbar"></div>
   <div id="chatlog"></div>
   <div id="chatbar" class="hidden">
@@ -83,6 +85,27 @@
   <div id="chestinv"></div>
 </div>
 
+<!-- ============ TUTORIAL (📖 / auto on first play) ============ -->
+<div id="tutorial" class="gamepanel hidden">
+  <h3>📖 Tutorial <span id="tutstep" class="panelhint"></span></h3>
+  <p id="tuttext"></p>
+  <div class="buttons">
+    <button id="btn-tutnext" class="big">Next ➡</button>
+    <button id="btn-tutskip" class="big alt">Skip ✖</button>
+  </div>
+</div>
+
+<!-- ============ PAUSE MENU (⏸ / Esc) ============ -->
+<div id="pausemenu" class="gamepanel hidden">
+  <h3>⏸ Pause</h3>
+  <p id="pauseinfo" class="panelhint"></p>
+  <div class="buttons">
+    <button id="btn-resume" class="big">▶ Resume Game</button>
+    <button id="btn-endworld" class="big hidden">🌍 End world</button>
+    <button id="btn-leave" class="big alt hidden">🚪 Leave world</button>
+  </div>
+</div>
+
 <!-- Touch controls are drawn ON the canvas now (see js/renderer.js
      _drawTouchButtons + js/input.js touchLayout) — they fit any screen. -->
 
@@ -99,11 +122,12 @@
 <script src="js/player.js?v=26"></script>
 <script src="js/mobs.js?v=26"></script>
 <script src="js/lighting.js?v=26"></script>
-<script src="js/input.js?v=26"></script>
+<script src="js/input.js?v=27"></script>
 <script src="js/renderer.js?v=26"></script>
-<script src="js/ui.js?v=27"></script>
-<script src="js/net.js?v=26"></script>
-<script src="js/main.js?v=27"></script>
+<script src="js/ui.js?v=29"></script>
+<script src="js/net.js?v=27"></script>
+<script src="js/tutorial.js?v=1"></script>
+<script src="js/main.js?v=29"></script>
 <!-- Service Worker Registration & Updates -->
 <script>
   if ('serviceWorker' in navigator) {

@@ -274,6 +274,12 @@ button.big:disabled { background: #555; cursor: wait; }
 }
 .savebtn:active { background: rgba(255,255,255,.2); }
 
+/* ⏸ pause button — right of the health bar (same opt-in styling as 💾) */
+.pausebtn { top: 10px; left: 180px; right: auto; }
+
+/* 📖 tutorial button — stacked under ⏸, clear of the hunger bar */
+.tutbtn { top: 48px; left: 180px; right: auto; }
+
 /* ---------- chat (log floats bottom-left; input bar bottom-center) ---------- */
 #chatlog {
   position: absolute;

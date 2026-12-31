@@ -104,6 +104,7 @@ window.addEventListener("load", () => {
   };
   UI.onEndWorld   = () => endHostedWorld();   // host: close the room for good
   UI.onLeaveWorld = () => leaveWorld();       // joiner: drop the host connection
+  UI.onTutorial   = () => Tutorial.start();   // 📖 replay the hint tour
 
   // Closing the tab must not leave the room id leased at PeerJS —
   // a quick re-host would otherwise hit "unavailable-id".
@@ -1606,6 +1607,9 @@ function loop(now) {
 function update(dt) {
   if (Game.state !== "playing") return;
   const p = Game.player;
+
+  // First time in a world? Show the tutorial once (localStorage flag).
+  if (typeof Tutorial !== "undefined") Tutorial.maybeAutoShow();
 
   // day/night (cosmetic, independent per client)
   Game.dayT = (Date.now() / 1000 / CONFIG.DAY_LENGTH) % 1;

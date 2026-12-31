@@ -33,6 +33,7 @@ const UI = {
   onShowPause: null,       // pause menu opened — main.js fills info + role
   onEndWorld: null,        // "End world" (host) — close the room for good
   onLeaveWorld: null,      // "Leave world" (joiner) — drop the host connection
+  onTutorial: null,        // 📖 Tutorial button — replay the hint tour
 
   _chatMsgs: [],           // recent chat: {name, text, at}
   _chatTimer: null,        // pending fade-out re-render
@@ -70,11 +71,15 @@ const UI = {
     // 📂 Load world from file: the pretty button clicks a hidden
     // <input type=file>, then we hand the raw text to main.js.
     $("btn-load").addEventListener("click", () => this.els.loadfile.click());
-    // ⏸ pause menu: the HUD button toggles it; Resume/End/Leave act on it.
-    $("btn-pause").addEventListener("click", () => this.togglePause());
-    $("btn-resume").addEventListener("click", () => this.hidePause());
-    $("btn-endworld").addEventListener("click", () => this.onEndWorld && this.onEndWorld());
-    $("btn-leave").addEventListener("click", () => this.onLeaveWorld && this.onLeaveWorld());
+    // ⏸ pause menu + 📖 tutorial: the HUD buttons toggle them; Resume/End/
+    // Leave act on the panel. Guarded: a stale cached index.html (without
+    // these buttons) must degrade gracefully, not crash init().
+    const wire = (id, fn) => { const el = $(id); if (el) el.addEventListener("click", fn); };
+    wire("btn-pause",    () => this.togglePause());
+    wire("btn-resume",   () => this.hidePause());
+    wire("btn-endworld", () => this.onEndWorld && this.onEndWorld());
+    wire("btn-leave",    () => this.onLeaveWorld && this.onLeaveWorld());
+    wire("btn-tutorial", () => this.onTutorial && this.onTutorial());
     $("chestclose").addEventListener("click", () => this.closeChest());
     this.els.loadfile.addEventListener("change", () => {
       const f = this.els.loadfile.files && this.els.loadfile.files[0];
@@ -180,19 +185,22 @@ const UI = {
 
   // ---------- pause menu ----------
 
-  isPauseOpen() { return !this.els.pausemenu.classList.contains("hidden"); },
+  // All guarded: with a stale cached index.html (no pause panel), the
+  // menu simply never opens instead of throwing.
+  isPauseOpen() { return !!this.els.pausemenu && !this.els.pausemenu.classList.contains("hidden"); },
   togglePause() { if (this.isPauseOpen()) this.hidePause(); else this.showPause(); },
   showPause() {
+    if (!this.els.pausemenu) return;
     this.els.pausemenu.classList.remove("hidden");
     if (this.onShowPause) this.onShowPause();   // main.js fills info + role
   },
-  hidePause() { this.els.pausemenu.classList.add("hidden"); },
+  hidePause() { if (this.els.pausemenu) this.els.pausemenu.classList.add("hidden"); },
   // "host" shows End world, "join" shows Leave world, "solo" shows neither.
   setPauseMode(mode) {
-    this.els.btnEndWorld.classList.toggle("hidden", mode !== "host");
-    this.els.btnLeave.classList.toggle("hidden", mode !== "join");
+    if (this.els.btnEndWorld) this.els.btnEndWorld.classList.toggle("hidden", mode !== "host");
+    if (this.els.btnLeave) this.els.btnLeave.classList.toggle("hidden", mode !== "join");
   },
-  setPauseInfo(text) { this.els.pauseinfo.textContent = text || ""; },
+  setPauseInfo(text) { if (this.els.pauseinfo) this.els.pauseinfo.textContent = text || ""; },
 
   isChatOpen() { return !this.els.chatbar.classList.contains("hidden"); },
 
