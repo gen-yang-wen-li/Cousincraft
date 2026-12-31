@@ -1713,7 +1713,7 @@ function update(dt) {
 
     // fall damage
     if (impact > CONFIG.FALL_SAFE_SPEED) {
-      damagePlayer(Math.round((impact - CONFIG.FALL_SAFE_SPEED) * 8));
+      damagePlayer(Math.round((impact - CONFIG.FALL_SAFE_SPEED) * CONFIG.FALL_DAMAGE_MULT));
     }
 
     updateInteraction(dt);

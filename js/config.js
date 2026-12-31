@@ -21,6 +21,7 @@ const CONFIG = {
   PLAYER_H: 1.75,         // player hitbox height in tiles
   MAX_HP: 100,
   FALL_SAFE_SPEED: 13,    // land slower than this = no damage
+  FALL_DAMAGE_MULT: 3,    // hp lost per (impact speed − safe speed) on landing
   RESPAWN_DELAY: 3,       // seconds after death
 
   // ---- hunger & food ----

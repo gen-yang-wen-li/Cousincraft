@@ -474,6 +474,12 @@ const UI = {
     if (opening) {
       this._invSel = null;
       this._markInvSel();
+      // Render from the CURRENT inventory. main.js only calls
+      // refreshInventory() when the inventory contents change, and it skips
+      // the panel DOM while the panel is closed — so without this, a panel
+      // opened after any change shows stale (or never-rendered) slots.
+      if (typeof Game !== "undefined" && Game.inventory)
+        this.refreshInventory(Game.inventory);
     }
   },
   isInventoryOpen() { return !this.els.invpanel.classList.contains("hidden"); },
