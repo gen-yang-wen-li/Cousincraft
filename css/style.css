@@ -79,6 +79,57 @@ button.big.alt { background: #37507a; }
 button.big.alt:hover { background: #46639a; }
 button.big:disabled { background: #555; cursor: wait; }
 
+/* ✨ Install App — shiny gradient with a sweeping glint */
+button.install {
+  background: linear-gradient(135deg, #2f8bff 0%, #7a5cff 55%, #b44bff 100%);
+  position: relative;
+  overflow: hidden;
+  box-shadow: 0 0 12px rgba(122, 92, 255, .55);
+  animation: install-pulse 2.2s ease-in-out infinite;
+}
+button.install::after {
+  content: "";
+  position: absolute;
+  top: 0; left: -60%;
+  width: 40%; height: 100%;
+  background: linear-gradient(105deg, transparent, rgba(255,255,255,.55), transparent);
+  transform: skewX(-20deg);
+  animation: install-glint 2.8s ease-in-out infinite;
+}
+@keyframes install-glint {
+  0%   { left: -60%; }
+  60%  { left: 130%; }
+  100% { left: 130%; }
+}
+@keyframes install-pulse {
+  0%, 100% { box-shadow: 0 0 8px rgba(122, 92, 255, .45); }
+  50%      { box-shadow: 0 0 18px rgba(122, 92, 255, .85); }
+}
+
+/* 🆕 update bar — floats above everything until the user reloads */
+#updatebar {
+  position: fixed;
+  top: 10px; left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  display: flex; align-items: center; gap: 10px;
+  background: #1c2740;
+  border: 1px solid #3a4a63;
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-size: 14px;
+  color: #eee;
+  box-shadow: 0 4px 18px rgba(0,0,0,.5);
+}
+#updatebar button {
+  background: #2e7d32;
+  color: #fff;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 6px;
+}
+#updatebar button:hover { background: #379634; }
+
 .status { font-size: 13px; color: #fc6; min-height: 16px; text-align: center; }
 
 .help { font-size: 13px; color: #9ab; }

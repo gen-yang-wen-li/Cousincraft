@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cousincraft-v1';
+const CACHE_NAME = 'cousincraft-v2';
 const ASSETS = [
   './',
   './index.html',
@@ -16,6 +16,7 @@ const ASSETS = [
   './js/renderer.js',
   './js/ui.js',
   './js/net.js',
+  './js/tutorial.js',
   './js/main.js',
   './manifest.json',
   './icon-192.png',
