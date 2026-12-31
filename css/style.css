@@ -239,13 +239,18 @@ button.install::after {
 .gamepanel h3 { margin: 0 0 6px; }
 .panelhint { color: #9ab; font-size: 12px; margin: 0 0 10px; }
 
-#invgrid {
+/* Inventory panel: a 9-slot hotbar row + a 9-wide backpack grid. */
+.invlabel {
+  color: #9ab; font-size: 12px; margin: 10px 0 5px;
+  text-transform: uppercase; letter-spacing: 1px;
+}
+#invhotbar, #invgrid {
   display: grid;
-  grid-template-columns: repeat(3, 64px);
-  gap: 8px;
+  grid-template-columns: repeat(9, 48px);
+  gap: 6px;
   justify-content: center;
 }
-#invgrid .slot { width: 64px; height: 64px; }
+#invhotbar .slot, #invgrid .slot { width: 48px; height: 48px; }
 
 /* Chest panel: 27 chest slots (3 rows of 9) + your 9 hotbar slots below. */
 #chestclose {

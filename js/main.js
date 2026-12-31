@@ -31,9 +31,12 @@ const Game = {
   remoteById: {},         // id → remote player (interpolated toward tx,ty)
   remotePlayers: [],      // array version for the renderer
 
-  // Inventory: array of slots (null | {id, count}). They all start
-  // EMPTY — you fill them by mining, looting slimes and crafting.
+  // Inventory: array of INV_SIZE slots (9 hotbar + 36 backpack),
+  // null | {id, count}. They all start EMPTY — you fill them by
+  // mining, looting slimes and crafting. Slots 0-8 are the hotbar.
   inventory: [],
+  playerInvs: {},         // host only: lowercased name → a joiner's last
+                          // backpack, so the SAME name gets it back
   selectedIdx: 0,         // index into the hotbar (0 .. CONFIG.HOTBAR_SIZE-1)
   spawn: { x: 0, y: 0 },
   deathTimer: 0,
@@ -124,7 +127,8 @@ function makeWorldAndPlayer(seed, name) {
   Game.scene = { type: "main" };
   Game.sceneEntry = null;
   Game.domains = new Map();
-  Game.inventory = new Array(CONFIG.HOTBAR_SIZE).fill(null); // empty slots!
+  Game.inventory = new Array(INV_SIZE).fill(null); // 9 hotbar + 36 backpack, empty!
+  Game.playerInvs = {};   // fresh host memory of joiners' backpacks
   Game.hunger = CONFIG.HUNGER_MAX;
   Game.starveAccum = 0;
   Game.mobs = [];
@@ -164,11 +168,30 @@ function startSolo(name) {
   UI.showGame();
 }
 
-/* ---------------- save / load (SOLO worlds only) ----------------
- * We stash one save in the browser's localStorage (key SAVE_KEY).
- * Multiplayer worlds can't be saved: the world IS the host machine,
- * and everyone's backpack lives on their own device. */
+/* ---------------- save / load ----------------
+ * One save in the browser's localStorage (key SAVE_KEY) + a downloadable
+ * file. Works in EVERY mode — even hosted worlds: the host's save ALSO
+ * carries every joiner's backpack (Game.playerInvs), so a joiner with
+ * the same name gets their old items back when they rejoin. */
 const SAVE_KEY = "cousincraft-save";
+
+/* Players are matched by NAME when backpacks are restored — trim +
+ * lowercase so "Bob", "bob " and "BOB" all count as the same player. */
+function normName(name) { return String(name || "Steve").trim().toLowerCase(); }
+
+/* Sanitize ANY incoming inventory array into exactly INV_SIZE sane slots
+ * (old 9-slot saves pad up; junk entries become null). */
+function validInv(arr) {
+  const out = new Array(INV_SIZE).fill(null);
+  if (!Array.isArray(arr)) return out;
+  for (let i = 0; i < INV_SIZE && i < arr.length; i++) {
+    const s = arr[i];
+    if (s && typeof s.id === "number" && s.id > 0 &&
+        typeof s.count === "number" && s.count > 0)
+      out[i] = { id: s.id, count: Math.min(s.count, MAX_STACK) };
+  }
+  return out;
+}
 
 function saveWorld() {
   const p = Game.player;
@@ -181,6 +204,7 @@ function saveWorld() {
     player: { x: p.x, y: p.y, hp: p.hp },
     hunger: Game.hunger,
     inventory: Game.inventory,          // [{id, count} | null, ...] — even in multiplayer!
+    playerInvs: Game.playerInvs,        // host: every joiner's backpack, keyed by name
     selfBlocks: selfBlockList(),        // your platform blocks too!
     chests: chestList(),                // every chest and what's inside!
     domains: domainList(),              // pocket dimensions (+ their edits)
@@ -268,11 +292,13 @@ function loadWorld(data, hostRoom) {
   Game.hunger = Math.max(0, Math.min(CONFIG.HUNGER_MAX, data.hunger || 0));
 
   // validate inventory slots — only sane {id, count} pairs survive
-  if (Array.isArray(data.inventory)) {
-    Game.inventory = data.inventory.slice(0, CONFIG.HOTBAR_SIZE).map((s) =>
-      (s && typeof s.id === "number" && s.id > 0 &&
-       typeof s.count === "number" && s.count > 0) ? s : null);
-    while (Game.inventory.length < CONFIG.HOTBAR_SIZE) Game.inventory.push(null);
+  Game.inventory = validInv(data.inventory);
+
+  // the host's memory of joiners' backpacks (hosted-world saves carry it,
+  // so the same name that rejoins gets their old items back)
+  if (data.playerInvs && typeof data.playerInvs === "object") {
+    for (const k of Object.keys(data.playerInvs))
+      Game.playerInvs[normName(k)] = validInv(data.playerInvs[k]);
   }
 
   // restore platform blocks
@@ -452,8 +478,11 @@ function handleNetMessage(msg, conn) {
         // send the world "recipe" so the newcomer matches our world
         // NOTE: always the OVERWORLD's seed/edits — the host may be
         // standing inside a domain right now (Game.world = the pocket!)
+        // `inv`: a REJOINING name gets its old backpack back — the host
+        // remembers every joiner's inventory by name (Game.playerInvs).
         conn.send({ t: "welcome", seed: Game.mainWorld.seed, edits: Game.mainWorld.edits,
-                    self: hostSelfSummary(), chests: chestList(), domains: domainList() });
+                    self: hostSelfSummary(), chests: chestList(), domains: domainList(),
+                    inv: Game.playerInvs[normName(msg.name)] || null });
         UI.setRoomInfo("Room · " + (Game.net.conns.size + 1) + " players");
         break;
       case "hitmob": {
@@ -511,6 +540,10 @@ function handleNetMessage(msg, conn) {
         break;
       case "pos":
         upsertRemote(conn.connectionId, msg.name);
+        // the joiner's heartbeat carries their backpack — remember it by
+        // name so it survives disconnects, world-ends and saves
+        if (Array.isArray(msg.inv))
+          Game.playerInvs[normName(msg.name)] = validInv(msg.inv);
         Object.assign(Game.remoteById[conn.connectionId], { tx: msg.x, ty: msg.y, dir: msg.dir, hp: msg.hp, scene: msg.scene || "main" });
         break;
       case "edit": {
@@ -548,6 +581,9 @@ function handleNetMessage(msg, conn) {
     switch (msg.t) {
       case "welcome":
         makeWorldAndPlayer(msg.seed, Game.net.myName);
+        // a REJOINING player gets their old backpack back (host remembers
+        // every name it has seen — Game.playerInvs on the host side)
+        if (msg.inv) Game.inventory = validInv(msg.inv);
         // recorded=true: joiners keep the full edit list too, so THEY can
         // export the whole world (save files work in every mode!)
         for (const e of msg.edits) Game.world.set(e.x, e.y, e.id, true);
@@ -1198,7 +1234,7 @@ function spillInventory() {
               p.y - 0.5, slot.id, slot.count,
               (Math.random() - 0.5) * 3, -3);
   }
-  Game.inventory = new Array(CONFIG.HOTBAR_SIZE).fill(null);
+  Game.inventory = new Array(INV_SIZE).fill(null);
 }
 
 /* Eat whatever is in the selected hotbar slot (Q key / Eat button). */
@@ -1235,7 +1271,7 @@ function craftRecipe(idx) {
 /* Swap two inventory slots (tap a slot, then tap another one). */
 function swapSlots(a, b) {
   if (a === b) return;
-  if (a < 0 || b < 0 || a >= CONFIG.HOTBAR_SIZE || b >= CONFIG.HOTBAR_SIZE) return;
+  if (a < 0 || b < 0 || a >= INV_SIZE || b >= INV_SIZE) return;
   const t = Game.inventory[a];
   Game.inventory[a] = Game.inventory[b];
   Game.inventory[b] = t;
@@ -1779,7 +1815,9 @@ function update(dt) {
           }), gone: Game.goneDropIds.splice(0) });
         }
       } else {
-        Game.net.sendToHost({ t: "pos", id: "me", name: p.name, x: p.x, y: p.y, dir: p.dir, hp: p.hp, scene: sceneKey() });
+        // `inv` rides along so the host always knows our backpack —
+        // that's how it survives disconnects and gets restored on rejoin
+        Game.net.sendToHost({ t: "pos", id: "me", name: p.name, x: p.x, y: p.y, dir: p.dir, hp: p.hp, scene: sceneKey(), inv: Game.inventory });
       }
     }
   }

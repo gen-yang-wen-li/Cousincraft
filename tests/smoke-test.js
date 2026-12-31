@@ -94,7 +94,8 @@ loadListeners.forEach((fn) => fn());
 UI.onSolo("Tester");
 check("game started", Game.state === "playing");
 check("world generated", Game.world && Game.world.w === CONFIG.WORLD_W);
-check("inventory starts EMPTY", Game.inventory.length === CONFIG.HOTBAR_SIZE &&
+check("inventory starts EMPTY (9 hotbar + 36 backpack)",
+      Game.inventory.length === CONFIG.HOTBAR_SIZE + CONFIG.BACKPACK_SIZE &&
       Game.inventory.every((s) => s === null));
 check("hunger is full", Game.hunger === CONFIG.HUNGER_MAX);
 
@@ -449,7 +450,7 @@ check("standing on a chicken is safe", Game.player.hp > CONFIG.MAX_HP - 1);
 Game.mobs = [];
 
 // --- death spills the whole inventory into the world ---
-Game.inventory = new Array(CONFIG.HOTBAR_SIZE).fill(null);
+Game.inventory = new Array(INV_SIZE).fill(null);
 invAdd(Game.inventory, ITEMS_IDS.BEEF, 5);
 invAdd(Game.inventory, ITEMS_IDS.APPLE, 2);
 Game.player.hp = CONFIG.MAX_HP; Game.player.dead = false; Game.drops = [];
@@ -525,7 +526,7 @@ saveWorld();
 check("save written to storage", typeof memStore[SAVE_KEY] === "string");
 // scramble everything, then load it back
 Game.world.set(svx, svy, BLOCKS_IDS.AIR, true);
-Game.inventory = new Array(CONFIG.HOTBAR_SIZE).fill(null);
+Game.inventory = new Array(INV_SIZE).fill(null);
 Game.player.hp = CONFIG.MAX_HP;
 Game.hunger = CONFIG.HUNGER_MAX;
 Game.selfBlocks.clear();
@@ -585,7 +586,7 @@ check("guns know their ammo by id", itemDef(ITEMS_IDS.PISTOL).gun.ammoId === ITE
       itemDef(ITEMS_IDS.SHOTGUN).gun.ammoId === ITEMS_IDS.BULLETS);
 
 Game.net = null;
-Game.inventory = new Array(CONFIG.HOTBAR_SIZE).fill(null);
+Game.inventory = new Array(INV_SIZE).fill(null);
 invAdd(Game.inventory, ITEMS_IDS.PISTOL, 1);
 invAdd(Game.inventory, ITEMS_IDS.SHOTGUN, 1);
 invAdd(Game.inventory, ITEMS_IDS.BULLETS, 20);
@@ -896,6 +897,61 @@ Game.net = null;
 check("remote edit lands in the right scene",
       targetDom.get(tx5, ty5) === BLOCKS_IDS.COAL &&
       Game.mainWorld.get(tx5, ty5) === mainBefore);
+
+// ---- BACKPACK: 9 hotbar slots + 36 backpack slots ----
+check("inventory = 9 hotbar + 36 backpack slots",
+      Game.inventory.length === CONFIG.HOTBAR_SIZE + CONFIG.BACKPACK_SIZE);
+const bigBag = new Array(INV_SIZE).fill(null);
+const overflow = invAdd(bigBag, BLOCKS_IDS.DIRT, CONFIG.HOTBAR_SIZE * MAX_STACK + 5);
+check("loot overflows from the hotbar into the backpack",
+      overflow === 0 &&
+      bigBag.slice(0, CONFIG.HOTBAR_SIZE).every((s) => s && s.count === MAX_STACK) &&
+      invCount(bigBag, BLOCKS_IDS.DIRT) === CONFIG.HOTBAR_SIZE * MAX_STACK + 5);
+// swapping works across the WHOLE inventory (hotbar ↔ backpack)
+Game.inventory = new Array(INV_SIZE).fill(null);
+Game.inventory[0] = { id: BLOCKS_IDS.DIRT, count: MAX_STACK };
+Game.inventory[CONFIG.HOTBAR_SIZE] = { id: ITEMS_IDS.BEEF, count: 7 };
+swapSlots(0, CONFIG.HOTBAR_SIZE);
+check("slots swap between hotbar and backpack",
+      Game.inventory[0].count === 7 &&
+      Game.inventory[CONFIG.HOTBAR_SIZE].count === MAX_STACK);
+
+// ---- the HOST remembers joiners' backpacks, keyed by NAME ----
+const welcomes = [];
+Game.net = { isHost: true, conns: new Map() };
+handleNetMessage({ t: "hello", name: "Bob" }, { connectionId: "c1", send: (m) => welcomes.push(m) });
+check("first-time joiner's welcome carries NO backpack",
+      welcomes[0] && welcomes[0].inv === null);
+handleNetMessage({ t: "pos", id: "me", name: "Bob", x: 1, y: 1, dir: 1, hp: 100,
+                   inv: [null, { id: ITEMS_IDS.BEEF, count: 3 }] }, { connectionId: "c1" });
+check("host records Bob's backpack from his heartbeat",
+      invCount(Game.playerInvs["bob"], ITEMS_IDS.BEEF) === 3);
+handleNetMessage({ t: "hello", name: "bob" }, { connectionId: "c2", send: (m) => welcomes.push(m) });
+check("rejoining with the same name restores the old backpack",
+      welcomes[1].inv && invCount(welcomes[1].inv, ITEMS_IDS.BEEF) === 3);
+
+// the joiner side applies the restored backpack from 'welcome'
+Game.net = { isHost: false, myName: "Bob", conn: null, sendToHost: () => {} };
+handleNetMessage({ t: "welcome", seed: 999, edits: [], self: [], chests: [], domains: [],
+                   inv: [null, { id: ITEMS_IDS.APPLE, count: 2 }, "junk"] }, null);
+check("joiner receives the restored backpack on welcome",
+      invCount(Game.inventory, ITEMS_IDS.APPLE) === 2 && Game.inventory.length === INV_SIZE);
+
+// ---- the host's SAVE carries every joiner's backpack ----
+Game.playerInvs["alice"] = validInv([{ id: ITEMS_IDS.BEEF, count: 4 }]);
+let savedInvs = null;
+const oldSetI = localStorage.setItem;
+localStorage.setItem = (k, v) => { savedInvs = v; };
+saveWorld();
+localStorage.setItem = oldSetI;
+const invSave = savedInvs ? JSON.parse(savedInvs) : null;
+check("host save carries every joiner's backpack",
+      invSave && invSave.playerInvs && invCount(invSave.playerInvs.alice, ITEMS_IDS.BEEF) === 4);
+Game.playerInvs = {};
+loadWorld(invSave);
+check("load restores joiners' backpacks",
+      invCount(Game.playerInvs["alice"], ITEMS_IDS.BEEF) === 4);
+Game.net = null;
 
 console.log(failures === 0 ? "\\nALL TESTS PASSED" : "\\n" + failures + " TEST(S) FAILED");
 globalThis.__failures = failures;

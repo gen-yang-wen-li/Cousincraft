@@ -82,6 +82,8 @@ const CONFIG = {
   // ---- inventory ----
   HOTBAR_SIZE: 9,         // hotbar slots — they all start EMPTY,
                           // you fill them by mining/looting/crafting
+  BACKPACK_SIZE: 36,      // backpack slots in the inventory menu
+                          // (total = HOTBAR_SIZE + BACKPACK_SIZE = 45)
 
   // ---- TNT ----
   TNT_FUSE: 3,            // seconds from ignition to BOOM
@@ -100,3 +102,4 @@ const CONFIG = {
 /* handy shortcuts used everywhere else */
 const WORLD_W = CONFIG.WORLD_W;
 const WORLD_H = CONFIG.WORLD_H;
+const INV_SIZE = CONFIG.HOTBAR_SIZE + CONFIG.BACKPACK_SIZE;  // 9 hotbar + 36 backpack

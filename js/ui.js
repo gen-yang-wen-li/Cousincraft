@@ -40,7 +40,8 @@ const UI = {
 
   els: {},
   hotbarSlots: [],   // the 9 slot <div>s in the bottom hotbar
-  invSlots: [],      // the 9 slot <div>s in the inventory grid
+  invHotSlots: [],   // the 9 hotbar slot <div>s inside the inventory panel
+  invSlots: [],      // the BACKPACK slot <div>s in the inventory grid
   selectedIdx: 0,
   _invSel: null,     // first inventory slot tapped (waiting for a swap partner)
 
@@ -53,7 +54,7 @@ const UI = {
       btnLoad: $("btn-load"), loadfile: $("loadfile"), btnSave: $("btn-save"),
       hotbar: $("hotbar"), hpfill: $("hpfill"), hptext: $("hptext"),
       hungerfill: $("hungerfill"), hugertext: $("hugertext"),
-      invpanel: $("invpanel"), invgrid: $("invgrid"),
+      invpanel: $("invpanel"), invgrid: $("invgrid"), invhotbar: $("invhotbar"),
       craftpanel: $("craftpanel"), craftlist: $("craftlist"),
       chestpanel: $("chestpanel"), chestgrid: $("chestgrid"), chestinv: $("chestinv"),
       msg: $("msg"),
@@ -121,10 +122,22 @@ const UI = {
       this.hotbarSlots.push(s);
     }
 
-    // Build the inventory grid (same 9 slots, tap two to swap)
-    for (let i = 0; i < n; i++) {
+    // Inventory panel = a HOTBAR row (9 slots) + the BACKPACK grid
+    // (CONFIG.BACKPACK_SIZE slots). Tap any two slots to swap them —
+    // hotbar ↔ backpack included. Slots use ABSOLUTE inventory indices:
+    // 0-8 = hotbar, 9+ = backpack.
+    if (this.els.invhotbar) {
+      for (let i = 0; i < n; i++) {
+        const s = this._buildSlot(0);
+        s.addEventListener("click", () => this._tapInvSlot(i));
+        this.els.invhotbar.appendChild(s);
+        this.invHotSlots.push(s);
+      }
+    }
+    const bp = CONFIG.BACKPACK_SIZE || 36;
+    for (let i = 0; i < bp; i++) {
       const s = this._buildSlot(0);
-      s.addEventListener("click", () => this._tapInvSlot(i));
+      s.addEventListener("click", () => this._tapInvSlot(n + i));
       this.els.invgrid.appendChild(s);
       this.invSlots.push(s);
     }
@@ -271,8 +284,8 @@ const UI = {
 
   // ---------- hotbar & inventory ----------
 
-  // slots = ARRAY of CONFIG.HOTBAR_SIZE entries: null | {id, count}.
-  // Called whenever main.js wants the hotbar fully refreshed.
+  // slots = ARRAY of INV_SIZE entries (9 hotbar + backpack):
+  // null | {id, count}. Called whenever the hotbar fully refreshes.
   updateHotbar(slots, selectedIdx) {
     this.selectedIdx = selectedIdx || 0;
     this.hotbarSlots.forEach((el, i) => {
@@ -287,7 +300,8 @@ const UI = {
     slots = slots || [];
     this.hotbarSlots.forEach((el, i) => this._renderSlot(el, slots[i] || null));
     if (this.isInventoryOpen()) {
-      this.invSlots.forEach((el, i) => this._renderSlot(el, slots[i] || null));
+      this.invHotSlots.forEach((el, i) => this._renderSlot(el, slots[i] || null));
+      this.invSlots.forEach((el, i) => this._renderSlot(el, slots[(CONFIG.HOTBAR_SIZE || 9) + i] || null));
     }
     if (this.isCraftOpen()) this._renderCraft(slots);
     if (this.isChestOpen()) this._renderChest();
@@ -475,7 +489,9 @@ const UI = {
     this._markInvSel();
   },
   _markInvSel() {
-    this.invSlots.forEach((el, i) => el.classList.toggle("selected", this._invSel === i));
+    const hb = CONFIG.HOTBAR_SIZE || 9;
+    this.invHotSlots.forEach((el, i) => el.classList.toggle("selected", this._invSel === i));
+    this.invSlots.forEach((el, i) => el.classList.toggle("selected", this._invSel === hb + i));
   },
 
   // ---------- crafting panel ----------
