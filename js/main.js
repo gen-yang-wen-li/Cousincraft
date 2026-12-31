@@ -1698,6 +1698,8 @@ function update(dt) {
     if (Game.deathTimer <= 0) {
       p.x = Game.spawn.x; p.y = Game.spawn.y;
       p.vx = 0; p.vy = 0; p.hp = CONFIG.MAX_HP; p.dead = false;
+      Game.hunger = CONFIG.HUNGER_MAX;   // a fresh body, a full stomach
+      Game.starveAccum = 0;
       // died inside a domain? You respawn in the overworld — swap back
       if (Game.scene.type === "domain") {
         Game.scene = { type: "main" };

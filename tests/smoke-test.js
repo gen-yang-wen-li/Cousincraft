@@ -462,6 +462,16 @@ check("death spills the whole inventory into the world",
 Game.player.dead = false; Game.player.hp = CONFIG.MAX_HP;
 Game.deathTimer = 0; Game.drops = [];
 
+// --- respawn refills the hunger bar ---
+Game.hunger = 12;
+damagePlayer(999);
+check("death starts the respawn countdown", Game.player.dead && Game.deathTimer > 0);
+ticks(Math.ceil(CONFIG.RESPAWN_DELAY * 60) + 1);
+check("respawn refills hunger to full",
+      !Game.player.dead && Game.hunger > CONFIG.HUNGER_MAX - 1);
+Game.player.dead = false; Game.player.hp = CONFIG.MAX_HP;
+Game.deathTimer = 0; Game.drops = [];
+
 // --- PVP: players hit players (trust-the-client) ---
 Game.mobs = [];
 const pvpSent = [];
