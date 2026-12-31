@@ -227,7 +227,10 @@ button.install::after {
 .gamepanel {
   position: absolute; left: 50%; top: 50%;
   transform: translate(-50%, -50%);
-  width: min(440px, 92vw);
+  /* Wide enough for a 9-slot grid of 48px slots: 9*48 + 8*6 gap + 32 padding = 512px.
+     --slot only shrinks slots on narrow phone screens so the grid never overflows. */
+  width: min(512px, 92vw);
+  --slot: min(48px, calc((min(512px, 92vw) - 32px - 48px) / 9));
   max-height: 80vh; overflow-y: auto;
   background: rgba(18, 22, 30, .95);
   border: 2px solid #445;
@@ -246,11 +249,11 @@ button.install::after {
 }
 #invhotbar, #invgrid {
   display: grid;
-  grid-template-columns: repeat(9, 48px);
+  grid-template-columns: repeat(9, var(--slot));
   gap: 6px;
   justify-content: center;
 }
-#invhotbar .slot, #invgrid .slot { width: 48px; height: 48px; }
+#invhotbar .slot, #invgrid .slot { width: var(--slot); height: var(--slot); }
 
 /* Chest panel: 27 chest slots (3 rows of 9) + your 9 hotbar slots below. */
 #chestclose {
@@ -266,19 +269,19 @@ button.install::after {
 #chestclose:hover { color: #fff; }
 #chestgrid {
   display: grid;
-  grid-template-columns: repeat(9, 48px);
+  grid-template-columns: repeat(9, var(--slot));
   gap: 5px;
   justify-content: center;
 }
-#chestgrid .slot { width: 48px; height: 48px; }
+#chestgrid .slot { width: var(--slot); height: var(--slot); }
 .chestinvlabel { color: #9ab; font-size: 12px; margin: 10px 0 4px; text-align: center; }
 #chestinv {
   display: grid;
-  grid-template-columns: repeat(9, 48px);
+  grid-template-columns: repeat(9, var(--slot));
   gap: 5px;
   justify-content: center;
 }
-#chestinv .slot { width: 48px; height: 48px; }
+#chestinv .slot { width: var(--slot); height: var(--slot); }
 .slot .icon {
   position: absolute; inset: 0;
   display: flex; align-items: center; justify-content: center;
