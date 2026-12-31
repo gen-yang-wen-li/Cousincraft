@@ -242,7 +242,10 @@ button.install::after {
 .gamepanel h3 { margin: 0 0 6px; }
 .panelhint { color: #9ab; font-size: 12px; margin: 0 0 10px; }
 
-/* Inventory panel: a 9-slot hotbar row + a 9-wide backpack grid. */
+/* Inventory panel: a 9-slot hotbar row + a 9-wide backpack grid.
+   Much wider than the other panels, but the slots themselves stay 48px
+   (the grid is centred inside the extra room). */
+#invpanel { width: min(760px, 92vw); }
 .invlabel {
   color: #9ab; font-size: 12px; margin: 10px 0 5px;
   text-transform: uppercase; letter-spacing: 1px;
