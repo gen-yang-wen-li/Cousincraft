@@ -91,8 +91,8 @@ const Input = {
     add('jump', '⤒', w - M - B, h - M - B, 'hold');
     add('mode', this.mode === 'place' ? '🧱' : '⛏', w - M - 2 * B - gap, h - M - B, 'mode');
 
-    // item row above the right cluster (right-aligned): bag/craft/eat/drop/save
-    const row = [['bag', '🎒'], ['craft', '⚒'], ['eat', '🍖'], ['drop', '📤'], ['save', '💾']];
+    // item row above the right cluster (right-aligned): bag/craft/eat/drop/chat/save
+    const row = [['bag', '🎒'], ['craft', '⚒'], ['eat', '🍖'], ['drop', '📤'], ['chat', '💬'], ['save', '💾']];
     let x = w - M - B;
     const y2 = h - M - 2 * B - gap;
     for (const [id, label] of row) {
@@ -113,6 +113,7 @@ const Input = {
     else if (b.id === 'craft') { UI.toggleCraftPanel(); }
     else if (b.id === 'eat')   { UI.onEat && UI.onEat(); }
     else if (b.id === 'drop')  { UI.onDrop && UI.onDrop(); }
+    else if (b.id === 'chat')  { UI.openChat(); }
     else if (b.id === 'save')  { UI.onSave && UI.onSave(); }
   },
   _rightClick: false,      // one right-click waiting to be consumed
@@ -124,6 +125,8 @@ const Input = {
   _attackPending: false,   // F pressed once
   _dropPending: false,     // R pressed once — throw an item
   _savePending: false,     // P pressed once — save the game
+  _chatPending: false,     // T / Enter pressed once — open the chat bar
+  _pausePending: false,    // Esc pressed once — toggle the pause menu
 
   // Called once by main.js at load.
   init() {
@@ -156,6 +159,10 @@ const Input = {
       case 'KeyR':               if (down) this._dropPending   = true; break;
       case 'KeyP':               if (down) this._savePending   = true; break;
       case 'KeyF':               if (down) this._attackPending = true; break;
+      case 'KeyT': case 'Enter': case 'NumpadEnter':
+        if (down) this._chatPending = true; break;
+      case 'Escape':
+        if (down) this._pausePending = true; break;
       default:
         // Digit1..Digit9 pick a hotbar slot
         if (down && e.code.startsWith('Digit')) {
@@ -177,6 +184,13 @@ const Input = {
       e.preventDefault();
       this.pointer.sx = e.clientX;
       this.pointer.sy = e.clientY;
+
+      // Chat bar open? A tap anywhere else on the canvas just dismisses it —
+      // no mining, no placing, no accidental swings while you're talking.
+      if (typeof UI !== 'undefined' && UI.isChatOpen && UI.isChatOpen()) {
+        UI.closeChat();
+        return;
+      }
 
       // Touch screens: first check the canvas-drawn buttons. If a finger
       // is on one, it does its job — it must NOT also start mining.
@@ -319,4 +333,6 @@ const Input = {
   consumeAttack()    { const v = this._attackPending; this._attackPending = false; return v; },
   consumeDrop()      { const v = this._dropPending;   this._dropPending   = false; return v; },
   consumeSave()      { const v = this._savePending;   this._savePending   = false; return v; },
+  consumeChat()      { const v = this._chatPending;   this._chatPending   = false; return v; },
+  consumePause()     { const v = this._pausePending;  this._pausePending  = false; return v; },
 };

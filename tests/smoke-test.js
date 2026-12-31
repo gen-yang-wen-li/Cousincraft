@@ -850,6 +850,41 @@ check("load restores the domain scene + pocket world",
 const reloadedD1 = Game.domains.get("m:" + dbx + "," + dby);
 check("load replays domain edits",
       reloadedD1 && reloadedD1.get(reloadedD1.mirror.x + 3, reloadedD1.floorY - 1) === BLOCKS_IDS.STONE);
+// ---------- chat ----------
+// joiner types a message → it goes to the host tagged with our name
+Game.net = { isHost: false, conn: { connectionId: "me" }, sent: [],
+             sendToHost(m) { this.sent.push(m); } };
+sendChat("  hello world  ");
+const chatMsg = Game.net.sent.find((m) => m.t === "chat");
+check("chat reaches the host (trimmed)",
+      chatMsg && chatMsg.text === "hello world" && chatMsg.name === Game.player.name);
+// host shows it AND relays it tagged with the sender's id
+const chatRelay = [];
+Game.net = { isHost: true, conns: new Map(), broadcast(m) { chatRelay.push(m); },
+             send(m) { chatRelay.push(m); } };
+handleNetMessage({ t: "chat", name: "Ally", text: "hi there" }, { connectionId: "ally" });
+check("host relays chat with sender id",
+      chatRelay.some((m) => m.t === "chat" && m.id === "ally" && m.text === "hi there"));
+// a joiner displays a chat message from someone else, ignores its own echo
+let chatShown = 0;
+const oldAddChat = UI.addChat;
+UI.addChat = (name, text) => { chatShown++; oldAddChat.call(UI, name, text); };
+Game.net = { isHost: false, conn: { connectionId: "me" } };
+handleNetMessage({ t: "chat", id: "ally", name: "Ally", text: "yo" }, null);
+handleNetMessage({ t: "chat", id: "me", name: "Tester", text: "echo" }, null);  // my own echo
+UI.addChat = oldAddChat;
+check("joiner shows others' chat, ignores own echo", chatShown === 1);
+// empty messages are ignored (never hit the wire)
+Game.net = { isHost: false, conn: { connectionId: "me" }, sent: [],
+             sendToHost(m) { this.sent.push(m); } };
+sendChat("   ");
+check("empty chat sends nothing",
+      Game.net.sent.filter((m) => m.t === "chat").length === 0);
+sendChat("x".repeat(500));
+const longMsg = Game.net.sent.filter((m) => m.t === "chat").pop();
+check("long chat is clamped", longMsg && longMsg.text.length === CONFIG.CHAT_MAX_LEN);
+Game.net = null;
+
 // remote edits aimed at a domain land in THAT domain, not the overworld
 Game.scene = { type: "main" }; Game.world = Game.mainWorld; Game.sceneEntry = null;
 const targetDom = Game.domains.get("m:" + dbx + "," + dby);

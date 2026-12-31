@@ -82,6 +82,8 @@ window.addEventListener("load", () => {
   UI.onHost = (name, room) => startHost(name, room);
   UI.onJoin = (name, room) => startJoin(name, room);
   UI.onSolo = (name)       => startSolo(name);
+  UI.onJoinCurrent = (name) => startJoin(name, CURRENT_ROOM);   // 🚪 one-tap join
+
   UI.onHotbarSelect = (i)  => { Game.selectedIdx = i; };
   // BUG FIX: these were never wired — craft clicks / slot swaps / the 🍖
   // touch button silently did nothing (callback was null).
@@ -92,6 +94,20 @@ window.addEventListener("load", () => {
   UI.onDrop      = ()      => dropSelected();   // 📤 toss item onto the ground
   UI.onSave      = ()      => saveWorld();               // 💾 download the world as a file
   UI.onLoadData  = (text)  => loadWorldFromText(text);   // 📂 a save file was picked
+  UI.onChatSend  = (text)  => sendChat(text);            // 💬 chat bar submitted
+
+  // ⏸ pause menu: fills its info line + picks End/Leave by our role.
+  UI.onShowPause  = () => {
+    const net = Game.net;
+    UI.setPauseMode(net ? (net.isHost ? "host" : "join") : "solo");
+    UI.setPauseInfo(pauseInfoText());
+  };
+  UI.onEndWorld   = () => endHostedWorld();   // host: close the room for good
+  UI.onLeaveWorld = () => leaveWorld();       // joiner: drop the host connection
+
+  // Closing the tab must not leave the room id leased at PeerJS —
+  // a quick re-host would otherwise hit "unavailable-id".
+  window.addEventListener("beforeunload", () => { if (Game.net) Game.net.destroy(); });
 
   requestAnimationFrame(loop);
 });
@@ -332,17 +348,29 @@ function startHost(name, room) {
  * from a save file (that's how a loaded world becomes joinable:
  * joiners receive seed + edits in the 'welcome' message). */
 function startHosting(name, room) {
+  // Never leak a previous session (its peer/timers would keep running
+  // and feed handleNetMessage with the wrong role).
+  if (Game.net) { Game.net.destroy(); Game.net = null; }
+
   Game.mode = "host";
   Game.isHost = true;
   Game.state = "playing";
   UI.showGame();
 
   Game.net = new Network();
-  Game.net.onStatus = (text) => UI.setStatus(text);
+  Game.net.onStatus = (text, isError) => UI.setStatus(text, isError);
   Game.net.onMsg = handleNetMessage;
   Game.net.onPeerLeft = (id) => {
     deleteRemote(id);
     delete Game.remoteHurtAt[id];
+  };
+  // Fatal signaling errors are no longer a dead end: stop claiming the
+  // room is live and say what actually happened. The world stays playable.
+  Game.net.onHostNetError = (e) => {
+    UI.setRoomInfo("⚠ Room not live");
+    UI.showMessage(e && e.type === "unavailable-id"
+      ? "That room code is taken — keep building locally, or restart with a new code."
+      : "Multiplayer hit a snag — the world stays playable offline.", 4000);
   };
   Game.net.myName = name;
   Game.net.host(room);
@@ -351,14 +379,18 @@ function startHosting(name, room) {
 
 function startJoin(name, room) {
   if (!Network.validRoom(room)) {
-    UI.setStatus("Please type the room code (3–12 letters or numbers).");
+    UI.setStatus("Please type the room code (3–12 letters or numbers).", true);
     return;
   }
+  // Never leak a previous session (old peer/timers would keep knocking
+  // and feed handleNetMessage with the wrong role).
+  if (Game.net) { Game.net.destroy(); Game.net = null; }
+
   Game.mode = "join";
   Game.isHost = false;
 
   Game.net = new Network();
-  Game.net.onStatus = (text) => UI.setStatus(text);
+  Game.net.onStatus = (text, isError) => UI.setStatus(text, isError);
   Game.net.onMsg = handleNetMessage;
   Game.net.onHostLost = () => {
     UI.showMessage("The host disconnected!", 4000);
@@ -368,6 +400,46 @@ function startJoin(name, room) {
   Game.net.join(room);
   // world arrives with the 'welcome' message
 }
+
+/* ---------------- pause menu: End world / Leave world ----------------
+ * Both shut the connection down RESPONSIBLY (Network.destroy sets
+ * _closing, so the close handlers stay silent — a deliberate shutdown
+ * never masquerades as "host disconnected!"), then return to the menu.
+ * endHostedWorld() also releases the room id at PeerJS, so re-hosting
+ * right away doesn't collide with our own leftover lease. */
+function pauseInfoText() {
+  const net = Game.net;
+  if (!net) return "Solo world — no connection to manage.";
+  if (net.isHost) {
+    const n = net.conns.size + 1;
+    return `Hosting room "${net._room}" · ${n} player${n === 1 ? "" : "s"}. `
+         + "Ending the world closes the room for good.";
+  }
+  return `In room "${net._room}" as ${net.myName || "Steve"}. `
+       + "Leaving drops your connection to the host.";
+}
+
+function endHostedWorld() {
+  UI.hidePause();
+  if (Game.net) { Game.net.destroy(); Game.net = null; }
+  Game.mode = "solo"; Game.isHost = false;
+  UI.showMessage("World ended — the room is closed.", 1500);
+  setTimeout(() => location.reload(), 800);
+}
+
+function leaveWorld() {
+  UI.hidePause();
+  if (Game.net) { Game.net.destroy(); Game.net = null; }
+  Game.mode = "solo"; Game.isHost = false;
+  UI.showMessage("Left the world.", 1500);
+  setTimeout(() => location.reload(), 800);
+}
+
+/* ---------------- "Join Current World" (the Roomko room) ----------------
+ * The menu's 🚪 Join Current World button is always visible: one tap joins
+ * the world hosted under the room code ROOMKO. If nobody is hosting it, the
+ * join simply fails with an error (see Network.join / netErrorMessage). */
+const CURRENT_ROOM = "ROOMKO";
 
 /* ---------------- multiplayer messages ---------------- */
 
@@ -452,6 +524,17 @@ function handleNetMessage(msg, conn) {
         applyChestMsg(msg);
         Game.net.broadcast(msg);
         break;
+      case "chat": {
+        // a joiner said something — show it here, and relay to everyone.
+        // Tag it with their connection id so THEY can ignore the echo.
+        const name = String(msg.name || "Steve").slice(0, 16);
+        const text = String(msg.text || "").slice(0, CONFIG.CHAT_MAX_LEN);
+        if (text) {
+          UI.addChat(name, text);
+          Game.net.broadcast({ t: "chat", id: conn.connectionId, name, text });
+        }
+        break;
+      }
       case "domain":
         // a joiner opened a brand-new domain — adopt it and tell everyone
         if (typeof msg.id === "string" && !Game.domains.has(msg.id)) {
@@ -525,6 +608,13 @@ function handleNetMessage(msg, conn) {
         break;
       case "hurt":
         damagePlayer(msg.amount);
+        break;
+      case "chat":
+        // someone said something. Echoes of MY OWN message come back
+        // through the host's relay — skip them (I already show my own).
+        if (msg.id && msg.id !== myNetId())
+          UI.addChat(String(msg.name || "Steve").slice(0, 16),
+                     String(msg.text || "").slice(0, CONFIG.CHAT_MAX_LEN));
         break;
       case "tntlit":
         // someone lit TNT nearby — blink it locally; the host owns the boom
@@ -882,6 +972,21 @@ function applyChestMsg(msg) {
   else Game.chests.delete(key);
 }
 
+/* ---------------- chat ----------------
+ * Press T (or Enter) to open the chat bar; Enter sends, Esc cancels.
+ * In multiplayer, messages go through the hub: joiners ask the host,
+ * the host relays to everyone (tagged with the sender's id so the
+ * sender ignores its own echo). In solo, chat simply stays local. */
+function sendChat(text) {
+  text = String(text || "").trim().slice(0, CONFIG.CHAT_MAX_LEN);
+  if (!text) return;
+  const name = Game.player ? Game.player.name : "Steve";
+  UI.addChat(name, text);            // show my own message right away
+  if (!Game.net) return;             // solo — chat lives on my screen only
+  if (Game.net.isHost) Game.net.broadcast({ t: "chat", id: "host", name, text });
+  else Game.net.sendToHost({ t: "chat", name, text });
+}
+
 /* ---------------- mining & placing ---------------- */
 
 function screenToTile(sx, sy) {
@@ -915,6 +1020,12 @@ function updateInteraction(dt) {
   if (Input.consumeAttack && Input.consumeAttack()) attackOrShoot();
   if (Input.consumeDrop && Input.consumeDrop()) dropSelected();
   if (Input.consumeSave && Input.consumeSave()) saveWorld();   // P = save game
+  if (Input.consumeChat && Input.consumeChat()) UI.openChat(); // T / Enter = chat
+  // Esc = pause menu (closes the chat bar first if it's open).
+  if (Input.consumePause && Input.consumePause()) {
+    if (UI.isChatOpen()) UI.closeChat();
+    else UI.togglePause();
+  }
 
   // ----- placing (right-click on desktop / tap in "place" mode on touch) -----
   const place = Input.consumePlace();

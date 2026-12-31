@@ -1,0 +1,22 @@
+{
+  "name": "Cousincraft",
+  "short_name": "Cousincraft",
+  "description": "A tiny Terraria-like for your browser — no server needed!",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#12161e",
+  "theme_color": "#12161e",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "type": "image/png",
+      "sizes": "192x192"
+    },
+    {
+      "src": "icon-512.png",
+      "type": "image/png",
+      "sizes": "512x512"
+    }
+  ]
+}

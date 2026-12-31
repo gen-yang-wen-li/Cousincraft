@@ -65,6 +65,12 @@ const CONFIG = {
   PEER_PREFIX: "cousincraft-v1-",   // all room ids start with this
   NET_SEND_HZ: 10,                  // how often positions are sent (per second)
 
+  // ---- chat ----
+  CHAT_MAX_LEN: 140,     // characters per message
+  CHAT_SHOW_MS: 9000,    // how long a message floats on screen
+  CHAT_SHOW_COUNT: 6,    // newest N messages stay visible at once
+  CHAT_MAX_MSGS: 20,     // history kept in memory (rendered newest N)
+
   // Optional ICE servers for the WebRTC handshake. Left empty, PeerJS uses
   // its free cloud STUN/TURN — which is often broken and fails behind strict
   // NATs (symmetric NAT, CGNAT). For reliable internet play, run your own

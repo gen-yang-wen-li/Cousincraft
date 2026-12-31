@@ -60,6 +60,9 @@ need a real TURN relay: run `coturn` on any cheap VPS and put it in
 | Crafting      | `C`                                   |
 | Eat           | `Q`                                   |
 | Swing attack  | `F` (hits the nearest mob **or player**) |
+| Drop an item  | `R`                                   |
+| Save world    | `P`                                   |
+| Chat          | `T` or `Enter` (Enter sends, Esc cancels) |
 
 **Phone / tablet (touch):**
 
@@ -74,10 +77,20 @@ need a real TURN relay: run `coturn` on any cheap VPS and put it in
   Tap the button again to go back to mining.
 - Tap a hotbar slot to select it.
 - 🎒 opens your inventory (tap two slots to swap them), ⚒ opens crafting,
-  🍖 eats food from your inventory, 📤 drops the selected item, 💾 saves.
+  🍖 eats food from your inventory, 📤 drops the selected item, 💬 opens
+  chat, 💾 saves.
 - Tap and hold a mob (or a player!) to attack it — or press `F`.
 - Bonus: you automatically step up 1-tile ledges while walking — no jump
   needed for small steps (see the step-up branch in `js/player.js`).
+
+### 💬 Chat (multiplayer)
+
+- Press **`T`** (or **`Enter`**) to open the chat bar, type, then **Enter**
+  to send — **Esc** cancels. On phones, tap **💬**.
+- Messages float above the world (bottom-left) for a few seconds, newest 6.
+- In multiplayer they travel through the hub: joiners ask the host, the
+  host relays to everyone (senders ignore their own echo). Solo chat just
+  stays on your screen — it's cosmetic, never saved.
 
 ### 🎁 Dropped items & giving things to friends
 

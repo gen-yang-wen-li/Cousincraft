@@ -8,6 +8,12 @@
  * No game server anywhere — PeerJS's free public server is only
  * used for the initial handshake, then everything is direct.
  *
+ * Connection policy: ONE knock, honest verdicts, NO retry loop.
+ * A failed knock (room gone, NAT block, 15s of silence) surfaces a
+ * single error and stops. Both sides watchdog their own signaling
+ * connection instead: the joiner has a one-shot 15s answer check,
+ * the host watches for a dead matchmaking socket and reconnects it.
+ *
  * Message types (plain objects, PeerJS serializes them):
  *   joiner→host : {t:'hello', name}
  *   joiner→host : {t:'pos',  id, name, x, y, dir, hp}
@@ -23,10 +29,16 @@ class Network {
     this.isHost = false;
     this.conns = new Map();   // host: conn.connectionId → conn
     this.conn = null;         // joiner: the one connection to the host
-    this.onMsg = null;        // (msg, conn) => {}
-    this.onStatus = null;     // (text, isError) => {}
-    this.onPeerLeft = null;   // (connId) => {}  (host only)
-    this.onHostLost = null;   // () => {}        (joiner only)
+    this._room = null;        // room code (uppercased) — both roles
+    this._closing = false;    // destroy() in progress — silence close handlers
+    this._watchTimer = null;  // host: matchmaking-socket watchdog interval
+    this._knockTimer = null;  // joiner: one-shot "still answering?" watchdog
+
+    this.onMsg = null;          // (msg, conn) => {}
+    this.onStatus = null;       // (text, isError) => {}
+    this.onPeerLeft = null;     // (connId) => {}  (host only)
+    this.onHostLost = null;     // () => {}        (joiner only)
+    this.onHostNetError = null; // (e) => {}       (host only — fatal signaling error)
   }
 
   static validRoom(code) { return /^[A-Za-z0-9]{3,12}$/.test(code); }
@@ -41,11 +53,12 @@ class Network {
   /* ---------- HOST ---------- */
   host(roomCode) {
     this.isHost = true;
-    const id = CONFIG.PEER_PREFIX + roomCode.toUpperCase();
+    this._room = String(roomCode).toUpperCase();
+    const id = CONFIG.PEER_PREFIX + this._room;
     this.peer = new Peer(id, Network.peerOptions());
 
     this.peer.on("open", () => {
-      this.status(`Room "${roomCode.toUpperCase()}" is live — share the code!`);
+      this.status(`Room "${this._room}" is live — share the code!`);
     });
 
     this.peer.on("connection", (conn) => {
@@ -58,54 +71,61 @@ class Network {
         if (this.onMsg) this.onMsg(d, conn);
       });
       conn.on("close", () => {
+        if (this._closing) return;   // WE are shutting down — stay silent
         this.conns.delete(conn.connectionId);
         if (this.onPeerLeft) this.onPeerLeft(conn.connectionId);
       });
     });
 
+    // Watchdog: if the matchmaking socket dies silently, existing players
+    // are fine (WebRTC is direct) but NEW joiners could never arrive.
+    // PeerJS fires "disconnected" for exactly that; reconnect() re-dials.
+    this.peer.on("disconnected", () => {
+      if (this._closing || !this.peer || this.peer.destroyed) return;
+      this.status("Lost the matchmaking server — reconnecting…", true);
+      try { this.peer.reconnect(); } catch (e) { /* watchdog tick retries */ }
+    });
+    this._watchTimer = setInterval(() => {
+      if (this._closing || !this.peer || this.peer.destroyed) return;
+      if (this.peer.disconnected) {
+        try { this.peer.reconnect(); } catch (e) { /* keep watching */ }
+      }
+    }, 10000);
+    if (this._watchTimer && typeof this._watchTimer.unref === "function") {
+      this._watchTimer.unref();
+    }
+
+    // Host errors used to be a dead end: the UI kept claiming the room was
+    // live. Every error is now surfaced (in red), and fatal ones are handed
+    // to main.js so it can mark the world local-only.
     this.peer.on("error", (e) => {
       this.status(netErrorMessage(e), true);
+      if (this.onHostNetError) this.onHostNetError(e);
     });
   }
 
   /* ---------- JOINER ----------
-   * Knocking is NOT fire-and-forget: WebRTC can fail silently (ICE gets
-   * stuck behind NAT/firewalls with no error at all). So we watchdog the
-   * handshake, watch the ICE state, and RETRY until we're in. This also
-   * covers "host started later" and "host re-hosted after a crash". */
+   * One knock. WebRTC can fail silently, so the handshake is watched
+   * (ICE state + a 15s answer timer) — but a failure is FINAL: it raises
+   * an honest error instead of knocking forever. Re-click Join to try
+   * again (startJoin destroys the old session first, so nothing leaks). */
   join(roomCode) {
     this.isHost = false;
-    this._room = roomCode.toUpperCase();
-    this._knockTries = 0;
-    this._knockTimer = null;
-    this._retryTimer = null;
+    this._room = String(roomCode).toUpperCase();
 
     this.peer = new Peer(Network.peerOptions());   // random id for us
 
     this.peer.on("open", () => this.knock());
-
-    this.peer.on("error", (e) => {
-      if (netIsRetryable(e)) {
-        // host not up yet (or matchmaking hiccup) — keep knocking
-        this.status(netErrorMessage(e) + " Retrying…", true);
-        this.scheduleRetry();
-      } else {
-        this.status(netErrorMessage(e), true);
-      }
-    });
+    this.peer.on("error", (e) => this.status(netErrorMessage(e), true));
   }
 
   knock() {
     const target = CONFIG.PEER_PREFIX + this._room;
-    this._knockTries++;
-    this.status(`Knocking on room "${this._room}"… (attempt ${this._knockTries})`);
-
     const conn = this.peer.connect(target, { reliable: true });
     this.conn = conn;
 
     conn.on("open", () => {
       clearTimeout(this._knockTimer);
-      this._retryTimer = null;
       this.status("Connected!");
       // say hello so the host knows our name (send it over the wire!)
       conn.send({ t: "hello", name: this.myName });
@@ -115,8 +135,7 @@ class Network {
     // the direct path. Without this we'd sit on "Knocking…" forever.
     conn.on("iceStateChanged", (st) => {
       if (st === "failed") {
-        this.status("Can't reach the host directly (blocked by NAT/firewall). Retrying…", true);
-        this.scheduleRetry();
+        this.status("Can't reach the host (blocked by NAT/firewall).", true);
       }
     });
 
@@ -124,38 +143,35 @@ class Network {
       if (this.onMsg) this.onMsg(d, conn);
     });
     conn.on("close", () => {
+      if (this._closing) return;   // WE are leaving — not "host lost!"
       if (this.onHostLost) this.onHostLost();
     });
 
-    // Watchdog: PeerJS sometimes NEVER fires an error when ICE stalls.
-    // If we're not connected after 15s, honestly say so and try again.
+    // One-shot watchdog: PeerJS sometimes NEVER fires an error when ICE
+    // stalls. If nothing answers in 15s, say so honestly — and stop.
     clearTimeout(this._knockTimer);
     this._knockTimer = setTimeout(() => {
       if (!conn.open) {
-        this.status("Host not answering after 15s — is it still online? Retrying…", true);
-        this.scheduleRetry();
+        this.status("Host not answering after 15s — is it still online?", true);
       }
     }, 15000);
-  }
-
-  scheduleRetry() {
-    if (this._retryTimer) return;   // one retry at a time
-    this._retryTimer = setTimeout(() => {
-      this._retryTimer = null;
-      if (this.conn) { try { this.conn.close(); } catch (e) { /* already dead */ } }
-      this.knock();
-    }, 4000);
   }
 
   /* Send helpers */
   sendToHost(msg)     { if (this.conn && this.conn.open) this.conn.send(msg); }
   broadcast(msg)      { for (const c of this.conns.values()) if (c.open) c.send(msg); }
-  status(text)        { if (this.onStatus) this.onStatus(text, false); }
+  status(text, isError) { if (this.onStatus) this.onStatus(text, !!isError); }
 
+  // Shut everything down cleanly (tab close, End world, Leave world, or
+  // replacing an old session). _closing silences the close handlers, so a
+  // deliberate shutdown never masquerades as "the host disconnected!".
   destroy() {
-    if (this.conns) for (const c of this.conns.values()) c.close();
-    if (this.conn) this.conn.close();
-    if (this.peer) this.peer.destroy();
+    this._closing = true;
+    clearTimeout(this._knockTimer);
+    clearInterval(this._watchTimer);
+    if (this.conns) for (const c of this.conns.values()) { try { c.close(); } catch (e) { /* already gone */ } }
+    if (this.conn)  { try { this.conn.close(); }  catch (e) { /* already gone */ } }
+    if (this.peer)  { try { this.peer.destroy(); } catch (e) { /* already gone */ } }
   }
 }
 
@@ -168,11 +184,4 @@ function netErrorMessage(e) {
     case "browser-incompatible": return "This browser can't do WebRTC multiplayer (try Chrome/Edge/Firefox).";
     default: return "Multiplayer error: " + (e ? e.type : "unknown");
   }
-}
-
-// Errors worth knocking again: the host might simply not be up yet,
-// or the matchmaking server had a hiccup. Everything else is fatal.
-function netIsRetryable(e) {
-  return !!e && (e.type === "peer-unavailable" || e.type === "network" ||
-                 e.type === "server-error" || e.type === "socket-closed");
 }

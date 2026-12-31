@@ -25,9 +25,17 @@
 const UI = {
   // ---------- callbacks (main.js assigns these) ----------
   onHost: null, onJoin: null, onSolo: null,
+  onJoinCurrent: null,    // "Join Current World" clicked (joins the ROOMKO room)
   onSave: null, onLoadData: null,
   onHotbarSelect: null, onSlotSwap: null,
   onCraft: null, onEat: null, onAttack: null, onDrop: null,
+  onChatSend: null,        // (text) — the chat input was submitted
+  onShowPause: null,       // pause menu opened — main.js fills info + role
+  onEndWorld: null,        // "End world" (host) — close the room for good
+  onLeaveWorld: null,      // "Leave world" (joiner) — drop the host connection
+
+  _chatMsgs: [],           // recent chat: {name, text, at}
+  _chatTimer: null,        // pending fade-out re-render
 
   els: {},
   hotbarSlots: [],   // the 9 slot <div>s in the bottom hotbar
@@ -48,14 +56,25 @@ const UI = {
       craftpanel: $("craftpanel"), craftlist: $("craftlist"),
       chestpanel: $("chestpanel"), chestgrid: $("chestgrid"), chestinv: $("chestinv"),
       msg: $("msg"),
+      chatlog: $("chatlog"), chatbar: $("chatbar"), chatinput: $("chatinput"),
+      pausemenu: $("pausemenu"), pauseinfo: $("pauseinfo"),
+      btnEndWorld: $("btn-endworld"), btnLeave: $("btn-leave"),
     };
 
     $("btn-host").addEventListener("click", () => this.onHost && this.onHost(this.getName(), this.getRoom()));
     $("btn-join").addEventListener("click", () => this.onJoin && this.onJoin(this.getName(), this.getRoom()));
     $("btn-solo").addEventListener("click", () => this.onSolo && this.onSolo(this.getName()));
+    // 🚪 Join Current World — always on the menu; one tap joins the ROOMKO
+    // world (main.js). If nobody hosts it, the join raises an error.
+    $("btn-joincurrent").addEventListener("click", () => this.onJoinCurrent && this.onJoinCurrent(this.getName()));
     // 📂 Load world from file: the pretty button clicks a hidden
     // <input type=file>, then we hand the raw text to main.js.
     $("btn-load").addEventListener("click", () => this.els.loadfile.click());
+    // ⏸ pause menu: the HUD button toggles it; Resume/End/Leave act on it.
+    $("btn-pause").addEventListener("click", () => this.togglePause());
+    $("btn-resume").addEventListener("click", () => this.hidePause());
+    $("btn-endworld").addEventListener("click", () => this.onEndWorld && this.onEndWorld());
+    $("btn-leave").addEventListener("click", () => this.onLeaveWorld && this.onLeaveWorld());
     $("chestclose").addEventListener("click", () => this.closeChest());
     this.els.loadfile.addEventListener("change", () => {
       const f = this.els.loadfile.files && this.els.loadfile.files[0];
@@ -67,6 +86,22 @@ const UI = {
     });
     // 💾 in the HUD — saves on phones too (no P key there!)
     $("btn-save").addEventListener("click", () => this.onSave && this.onSave());
+
+    // Chat bar: Enter sends, Esc cancels. (Typing never reaches the game
+    // keys — Input's _key() ignores events from INPUT/TEXTAREA targets.)
+    this.els.chatinput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        const text = this.els.chatinput.value;
+        this.els.chatinput.value = "";
+        if (this.onChatSend) this.onChatSend(text);
+        this.closeChat();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        this.els.chatinput.value = "";
+        this.closeChat();
+      }
+    });
 
     // Build the hotbar (9 slots, numbered 1-9)
     const n = CONFIG.HOTBAR_SIZE || 9;
@@ -107,6 +142,7 @@ const UI = {
   showGame() {
     this.els.menu.classList.add("hidden");
     this.els.hud.classList.remove("hidden");
+    this.hidePause();
     // Phones: go fullscreen (+ landscape) so the world fills the screen.
     // This runs inside the button tap, which browsers count as a gesture.
     if (typeof Input !== "undefined" && Input.isTouch) this._goFullscreen();
@@ -138,6 +174,79 @@ const UI = {
   hideMessage() {
     clearTimeout(this._msgTimer);
     this.els.msg.classList.add("hidden");
+  },
+
+  // ---------- chat ----------
+
+  // ---------- pause menu ----------
+
+  isPauseOpen() { return !this.els.pausemenu.classList.contains("hidden"); },
+  togglePause() { if (this.isPauseOpen()) this.hidePause(); else this.showPause(); },
+  showPause() {
+    this.els.pausemenu.classList.remove("hidden");
+    if (this.onShowPause) this.onShowPause();   // main.js fills info + role
+  },
+  hidePause() { this.els.pausemenu.classList.add("hidden"); },
+  // "host" shows End world, "join" shows Leave world, "solo" shows neither.
+  setPauseMode(mode) {
+    this.els.btnEndWorld.classList.toggle("hidden", mode !== "host");
+    this.els.btnLeave.classList.toggle("hidden", mode !== "join");
+  },
+  setPauseInfo(text) { this.els.pauseinfo.textContent = text || ""; },
+
+  isChatOpen() { return !this.els.chatbar.classList.contains("hidden"); },
+
+  openChat() {
+    if (this.isChatOpen()) return;
+    this.els.chatbar.classList.remove("hidden");
+    // .focus may be missing on bare test stubs — guard it
+    if (typeof this.els.chatinput.focus === "function") this.els.chatinput.focus();
+  },
+
+  closeChat() {
+    this.els.chatbar.classList.add("hidden");
+    this.els.chatinput.value = "";
+    if (typeof this.els.chatinput.blur === "function") this.els.chatinput.blur();
+  },
+
+  /* Show one chat message (floats for CHAT_SHOW_MS, newest N visible).
+   * Names are set via textContent — chat text is never parsed as HTML. */
+  addChat(name, text) {
+    text = String(text || "").slice(0, CONFIG.CHAT_MAX_LEN || 140);
+    if (!text) return;
+    this._chatMsgs.push({ name: String(name || "Steve").slice(0, 16), text, at: Date.now() });
+    if (this._chatMsgs.length > (CONFIG.CHAT_MAX_MSGS || 20))
+      this._chatMsgs = this._chatMsgs.slice(-(CONFIG.CHAT_MAX_MSGS || 20));
+    this._renderChat();
+  },
+
+  _renderChat() {
+    const log = this.els.chatlog;
+    const now = Date.now();
+    this._chatMsgs = this._chatMsgs.filter((m) => now - m.at < (CONFIG.CHAT_SHOW_MS || 9000));
+    if (!log) return;
+    log.innerHTML = "";
+    for (const m of this._chatMsgs.slice(-(CONFIG.CHAT_SHOW_COUNT || 6))) {
+      const line = document.createElement("div");
+      line.className = "chatline";
+      const who = document.createElement("span");
+      who.className = "chatname";
+      who.textContent = m.name;
+      const txt = document.createElement("span");
+      txt.textContent = m.text;
+      line.appendChild(who);
+      line.appendChild(txt);
+      log.appendChild(line);
+    }
+    // re-render once the oldest live message expires (unref keeps Node tests fast)
+    clearTimeout(this._chatTimer);
+    if (this._chatMsgs.length) {
+      const oldest = this._chatMsgs[0];
+      const t = setTimeout(() => this._renderChat(),
+                            (CONFIG.CHAT_SHOW_MS || 9000) - (now - oldest.at) + 60);
+      if (t && typeof t.unref === "function") t.unref();
+      this._chatTimer = t;
+    }
   },
 
   // ---------- bars ----------
